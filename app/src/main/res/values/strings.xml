@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Display name lives here and in Branding.kt only. -->
+    <string name="app_name">RIKA AI</string>
+    <string name="splash_logo_description">RIKA AI logo</string>
+    <string name="control_label">Phone control (voice assistant)</string>
+    <string name="control_description">Lets the assistant read what\'s on your screen and tap, type and scroll for you, only when you ask by voice. Taps that send, call, delete or pay wait for you to press Allow. It never reads banking, UPI, password or Settings apps, and doesn\'t store or upload what it reads except to answer you through Gemini.</string>
+
+    <string name="voice_section_title">Voice selection</string>
+    <string name="voice_section_subtitle">Choose how RIKA AI sounds. English, Hindi, and Hinglish are detected automatically and saved on this phone.</string>
+    <string name="voice_preview_action">Preview</string>
+    <string name="voice_stop_action">Stop</string>
+    <string name="voice_speed_label">Speech speed</string>
+    <string name="voice_pitch_label">Pitch</string>
+    <string name="voice_volume_label">Voice volume</string>
+    <string name="voice_test_button">Test voice</string>
+    <string name="voice_stop_preview_button">Stop preview</string>
+    <string name="voice_reset_button">Reset</string>
+    <string name="voice_cloud_title">Cloud AI voices (optional)</string>
+    <string name="voice_cloud_detail">Use Google Cloud Text-to-Speech neural voices with your own API key. Falls back to the phone\'s voice offline.</string>
+    <string name="voice_cloud_key_label">Google Cloud TTS API key</string>
+    <string name="voice_cloud_key_saved">API key encrypted on this phone with Android Keystore.</string>
+    <string name="voice_cloud_save">Save key</string>
+    <string name="voice_cloud_remove">Remove</string>
+    <string name="voice_cloud_replace">Replace</string>
+    <string name="voice_cloud_add">Add key</string>
+    <string name="voice_cloud_cancel">Cancel</string>
+
+    <string name="onboarding_step_counter">Step %1$d of %2$d</string>
+    <string name="onboarding_back">Back</string>
+    <string name="onboarding_continue">Continue</string>
+    <string name="onboarding_cancel">Cancel</string>
+    <string name="onboarding_skip_for_now">Skip for now</string>
+    <string name="onboarding_check_status">Check status</string>
+    <string name="onboarding_check_again">Check again</string>
+    <string name="onboarding_allow">Allow</string>
+    <string name="onboarding_enable">Enable</string>
+    <string name="onboarding_open">Open</string>
+    <string name="onboarding_add">Add</string>
+
+    <string name="onboarding_welcome_detail">A voice assistant for your phone. Talk in your own language.</string>
+    <string name="onboarding_welcome_note">Simple phone commands run on this device. Everything else uses Google Gemini with your own key.</string>
+    <string name="onboarding_get_started">Get started</string>
+
+    <string name="onboarding_key_title">Gemini API key</string>
+    <string name="onboarding_key_detail">%1$s uses Google Gemini with your own key for questions, calls, messages, and tasks your phone cannot handle locally.</string>
+    <string name="onboarding_key_saved">Your Gemini API key is saved and verified.</string>
+    <string name="onboarding_key_skip">Continue without a key (local commands only)</string>
+
+    <string name="onboarding_accessibility_title">Accessibility permission</string>
+    <string name="onboarding_accessibility_detail">Enable this first so %1$s can navigate and tap on screen when you ask by voice.</string>
+    <string name="onboarding_accessibility_status_section">Service status</string>
+    <string name="onboarding_accessibility_why_section">Why %1$s needs Accessibility</string>
+    <string name="onboarding_accessibility_steps_section">How to enable</string>
+    <string name="onboarding_accessibility_step_1">Tap Enable Accessibility below to open Android Accessibility Settings.</string>
+    <string name="onboarding_accessibility_step_2">Open Installed apps (or Downloaded apps on some phones).</string>
+    <string name="onboarding_accessibility_step_3">Select %1$s (%2$s), turn the switch On, and confirm the Android prompt.</string>
+    <string name="onboarding_accessibility_step_4">Return to %1$s. Status updates automatically.</string>
+    <string name="onboarding_accessibility_status_active">Verified and connected. Send, call, delete, and pay still wait for you to tap Allow.</string>
+    <string name="onboarding_accessibility_status_connecting">Turned on in Android Settings. Waiting for Android to connect the service…</string>
+    <string name="onboarding_accessibility_status_off">Not enabled yet. Turn on the service in Android Accessibility Settings.</string>
+    <string name="onboarding_accessibility_pill_active">Enabled</string>
+    <string name="onboarding_accessibility_pill_connecting">Connecting</string>
+    <string name="onboarding_accessibility_pill_off">Off</string>
+    <string name="onboarding_accessibility_enable_button">Enable Accessibility</string>
+    <string name="onboarding_accessibility_open_settings">Open Accessibility settings</string>
+    <string name="onboarding_accessibility_restricted_hint">Switch greyed out on Android 13+? Open App info, tap ⋮ at the top right, choose Allow restricted settings, then return to Accessibility Settings.</string>
+    <string name="onboarding_accessibility_app_info">Open App info</string>
+
+    <string name="onboarding_permissions_title">Remaining permissions</string>
+    <string name="onboarding_permissions_detail">Grant the remaining permissions so %1$s can hear you, stay active in the background, and deliver reminders.</string>
+    <string name="onboarding_permissions_section">Permissions</string>
+    <string name="onboarding_perm_mic_title">Microphone</string>
+    <string name="onboarding_perm_mic_detail">Needed to hear your voice and the \"%1$s\" wake word. Wake-word detection and local commands stay on this phone.</string>
+    <string name="onboarding_perm_notifications_title">Notifications</string>
+    <string name="onboarding_perm_notifications_detail">Required to show active listening status in the background and alert you for timers and reminders.</string>
+    <string name="onboarding_perm_battery_title">Background running</string>
+    <string name="onboarding_perm_battery_detail">Lets %1$s stay responsive and finish speaking without Android pausing it in the background.</string>
+    <string name="onboarding_pill_allowed">Allowed</string>
+    <string name="onboarding_pill_unrestricted">Unrestricted</string>
+    <string name="onboarding_pill_connected">Connected</string>
+    <string name="onboarding_hands_free_section">Hands-free wake word</string>
+    <string name="onboarding_wake_word_title">Wake word</string>
+    <string name="onboarding_wake_word_detail">Listen on this phone for \"%1$s\". Uses a little battery while waiting.</string>
+
+    <string name="onboarding_verify_title">Final setup verification</string>
+    <string name="onboarding_verify_detail">Confirm your current setup status. Items refresh automatically when you return from Settings.</string>
+    <string name="onboarding_verify_section">Setup status</string>
+    <string name="onboarding_verify_key_title">Gemini API key</string>
+    <string name="onboarding_verify_key_on">Saved on this phone for Gemini replies.</string>
+    <string name="onboarding_verify_key_off">Optional. Local phone commands work without a key.</string>
+    <string name="onboarding_verify_accessibility_title">Accessibility service</string>
+    <string name="onboarding_verify_accessibility_on">Verified and connected for voice phone control.</string>
+    <string name="onboarding_verify_accessibility_connecting">Enabled in Settings; waiting for Android to finish connecting…</string>
+    <string name="onboarding_verify_accessibility_off">Not enabled. Turn it on to let %1$s control your screen by voice.</string>
+    <string name="onboarding_verify_mic_on">Allowed for voice commands and wake-word activation.</string>
+    <string name="onboarding_verify_mic_off">Required so %1$s can hear your voice.</string>
+    <string name="onboarding_verify_notifications_on">Allowed for background status, timers, and reminders.</string>
+    <string name="onboarding_verify_notifications_off">Recommended for background listening and alerts.</string>
+    <string name="onboarding_verify_battery_on">Unrestricted background usage enabled.</string>
+    <string name="onboarding_verify_battery_off">Optional. Optimized mode may pause background listening or speech.</string>
+    <string name="onboarding_verify_summary_all">All permissions and settings are verified and ready.</string>
+    <string name="onboarding_verify_summary_core">Core permissions are active. You can configure any optional items later in Settings.</string>
+    <string name="onboarding_verify_summary_missing">You can enable missing items above now, or continue and adjust them later in Settings.</string>
+
+    <string name="onboarding_ready_title">%1$s is ready</string>
+    <string name="onboarding_ready_detail">Say \"%1$s\" or tap the mic any time. You can change permissions, voice style, or your Gemini key in Settings.</string>
+    <string name="onboarding_ready_examples_section">Try saying</string>
+    <string name="onboarding_ready_example_time">\"%1$s, what time is it?\"</string>
+    <string name="onboarding_ready_example_flashlight">\"%1$s, turn on the flashlight.\"</string>
+    <string name="onboarding_ready_example_settings">\"%1$s, open settings.\"</string>
+    <string name="onboarding_ready_start">Start %1$s</string>
+</resources>

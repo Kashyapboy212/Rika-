@@ -1,0 +1,6 @@
+{
+  "name": "RIKA AI",
+  "description": "RIKA AI personal voice assistant for Android, rebranded from JARVIS Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
