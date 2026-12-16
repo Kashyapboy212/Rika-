@@ -97,5 +97,33 @@ class ListenWindowTest {
         assertFalse(NavRouter.endsWithTurnOff("rika band karo aur volume badhao"))
         // "Microphone off" stays the separate, stronger command.
         assertEquals(LocalCommand.HandsFreeOff, LocalRouter.match("mic poora band karo"))
+        // Sleep and stop listening commands return to standby.
+        assertEquals(LocalCommand.StopListening, LocalRouter.match("Rika sleep"))
+        assertEquals(LocalCommand.StopListening, LocalRouter.match("Hey Rika go to sleep"))
+        assertEquals(LocalCommand.StopListening, LocalRouter.match("Rika stop listening"))
+        assertEquals(LocalCommand.TurnOff, LocalRouter.match("Rika off"))
+    }
+
+    @Test
+    fun defaultActivationWindowExpiresAndFollowUpIgnoresBackgroundChatter() {
+        limit = ListenWindow.DEFAULT_SECONDS * 1_000L
+        assertEquals(8_000L, limit)
+        val w = window()
+        w.ready(fresh = true)
+        assertEquals(8_000L, w.remainingMs())
+        now = 8_000L
+        assertEquals(Next.Expire, w.nothingHeard())
+
+        // After answering a command, follow-up window shrinks to 5s and ignores background speech.
+        w.heard()
+        w.ready(fresh = true, overrideLimitMs = ListenWindow.FOLLOW_UP_SECONDS * 1_000L)
+        assertEquals(5_000L, w.remainingMs())
+        now = 2_000L + 8_000L // t=10_000 -> 2s elapsed since t=8_000
+        w.speechStarted()
+        // Background room speech must not reset or extend the 5s follow-up countdown.
+        assertEquals(Next.Rearm(ListenWindow.REARM_MS), w.ignoredSpeech())
+        now = 13_000L // 5s after t=8_000
+        w.speechStarted()
+        assertEquals(Next.Expire, w.ignoredSpeech())
     }
 }

@@ -110,4 +110,168 @@
     <string name="onboarding_ready_example_flashlight">\"%1$s, turn on the flashlight.\"</string>
     <string name="onboarding_ready_example_settings">\"%1$s, open settings.\"</string>
     <string name="onboarding_ready_start">Start %1$s</string>
+
+    <!-- Smart Permission Manager -->
+    <string name="spm_screen_title">Smart Permission Manager</string>
+    <string name="spm_navigate_back">Back</string>
+    <string name="spm_subtitle">Scans real Android permission states required by %1$s features and guides you through each missing step.</string>
+    <string name="spm_settings_title">Smart Permission Manager</string>
+    <string name="spm_settings_summary">%1$d granted · %2$d missing · %3$d optional</string>
+    <string name="spm_settings_summary_ready">All required permissions granted · %1$d optional available</string>
+    <string name="spm_settings_summary_all">All %1$d permissions granted</string>
+    <string name="spm_rescan">Re-scan</string>
+    <string name="spm_rescan_cd">Re-scan permissions</string>
+    <string name="spm_auto_scanned_banner">Accessibility enabled — scanned %1$d permissions automatically.</string>
+    <string name="spm_granted_feedback">%1$s enabled and verified.</string>
+    <string name="spm_summary_counter">%1$d of %2$d granted</string>
+    <string name="spm_summary_required_left">%1$d required left to finish setup</string>
+    <string name="spm_summary_all_required">All required permissions are active</string>
+    <string name="spm_legend_granted">Granted (%1$d)</string>
+    <string name="spm_legend_missing">Not granted (%1$d)</string>
+    <string name="spm_legend_optional">Optional / setup (%1$d)</string>
+    <string name="spm_dot_cd_granted">%1$s: granted</string>
+    <string name="spm_dot_cd_missing">%1$s: not granted</string>
+    <string name="spm_dot_cd_optional">%1$s: optional or setup required</string>
+
+    <string name="spm_section_required">Required permissions</string>
+    <string name="spm_section_optional">Optional permissions</string>
+    <string name="spm_guide_label_required">Guided setup · Required %1$d of %2$d left</string>
+    <string name="spm_guide_label_optional">Guided setup · Optional %1$d of %2$d left</string>
+    <string name="spm_guide_why_heading">Why %1$s needs this</string>
+    <string name="spm_guide_steps_heading">How to enable</string>
+    <string name="spm_guide_manual_heading">Manual steps</string>
+    <string name="spm_guide_device_tip">Device tip: %1$s</string>
+    <string name="spm_guide_start">Start guided setup</string>
+    <string name="spm_guide_review_optional">Review optional (%1$d)</string>
+    <string name="spm_guide_skip">Skip for now</string>
+    <string name="spm_guide_retry">Retry</string>
+    <string name="spm_guide_open_settings">Open Settings</string>
+    <string name="spm_guide_open_app_info">Open App info</string>
+    <string name="spm_row_granted">Granted</string>
+    <string name="spm_row_connecting">Connecting…</string>
+    <string name="spm_row_setup">Set up</string>
+    <string name="spm_row_enable">Enable</string>
+    <string name="spm_row_allow">Allow</string>
+    <string name="spm_row_retry">Retry</string>
+    <string name="spm_security_note">Android requires your direct approval for each permission. %1$s never secretly enables permissions or auto-taps security dialogs.</string>
+
+    <string name="spm_ready_title">RIKA is Ready!</string>
+    <string name="spm_ready_detail_all">Every checked permission is active and verified directly from Android.</string>
+    <string name="spm_ready_detail_optional">All required permissions are active and verified. You can enable any optional feature permissions below now or later in Settings.</string>
+    <string name="spm_ready_done_button">Done</string>
+
+    <!-- Permission labels, reasons, statuses, and actions -->
+    <string name="spm_perm_accessibility_title">Accessibility service</string>
+    <string name="spm_perm_accessibility_status_on">Verified and connected.</string>
+    <string name="spm_perm_accessibility_status_connecting">Turned on in Settings; waiting for Android to connect…</string>
+    <string name="spm_perm_accessibility_status_off">Not enabled in Android Accessibility Settings.</string>
+    <string name="spm_perm_accessibility_action">Open Accessibility Settings</string>
+    <string name="spm_perm_accessibility_step_1">Tap the button below to open Android Accessibility Settings.</string>
+    <string name="spm_perm_accessibility_step_2">Open Installed apps (or Downloaded apps / Services).</string>
+    <string name="spm_perm_accessibility_step_3">Select %1$s (%2$s), turn it On, and confirm the Android dialog.</string>
+    <string name="spm_perm_accessibility_step_4">Return to %1$s to automatically scan and continue.</string>
+    <string name="spm_perm_accessibility_denied">The Accessibility service is still off or has not finished binding yet. Android requires manual confirmation inside Accessibility Settings.</string>
+
+    <string name="spm_perm_mic_title">Microphone</string>
+    <string name="spm_perm_mic_why">Required so %1$s can hear your voice commands, Gemini conversations, and the \"%2$s\" wake word. Wake-word detection stays on this phone.</string>
+    <string name="spm_perm_mic_status_on">Granted for voice commands and wake word.</string>
+    <string name="spm_perm_mic_status_off">Not granted — voice input and wake word are paused.</string>
+    <string name="spm_perm_mic_action">Allow Microphone</string>
+    <string name="spm_perm_mic_step_1">Tap Allow Microphone below.</string>
+    <string name="spm_perm_mic_step_2">Choose \"While using the app\" on Android\'s permission dialog.</string>
+    <string name="spm_perm_mic_manual_1">Tap Open App info (or open Settings → Apps → %1$s).</string>
+    <string name="spm_perm_mic_manual_2">Tap Permissions → Microphone → Allow only while using the app.</string>
+    <string name="spm_perm_mic_manual_3">Return to %1$s and tap Retry if it does not advance automatically.</string>
+
+    <string name="spm_perm_notifications_title">Notifications</string>
+    <string name="spm_perm_notifications_why">Shows the required active notification while %1$s listens in the background and alerts you when timers or reminders fire.</string>
+    <string name="spm_perm_notifications_status_on">Granted and enabled.</string>
+    <string name="spm_perm_notifications_status_off">Off — background status and reminders cannot be displayed.</string>
+    <string name="spm_perm_notifications_action">Allow Notifications</string>
+    <string name="spm_perm_notifications_step_1">Tap Allow Notifications below.</string>
+    <string name="spm_perm_notifications_step_2">Confirm Allow on Android\'s notification prompt (or enable the switch in Notification settings).</string>
+    <string name="spm_perm_notifications_manual_1">Open Settings → Apps → %1$s → Notifications.</string>
+    <string name="spm_perm_notifications_manual_2">Turn on \"All %1$s notifications\" and return here.</string>
+
+    <string name="spm_perm_background_title">Background service</string>
+    <string name="spm_perm_background_why">Lets %1$s keep the existing foreground voice service running so wake-word detection and spoken replies finish reliably while using other apps.</string>
+    <string name="spm_perm_background_status_on">Background running allowed and service ready.</string>
+    <string name="spm_perm_background_status_restricted">Restricted by Android — background listening and speech may be stopped.</string>
+    <string name="spm_perm_background_status_needs_mic">Allow Microphone first so Android 14 lets the microphone service start.</string>
+    <string name="spm_perm_background_status_wake_off">Background usage allowed; turn on wake-word listening if you want hands-free activation.</string>
+    <string name="spm_perm_background_action_settings">Open App info</string>
+    <string name="spm_perm_background_action_mic">Go to Microphone step</string>
+    <string name="spm_perm_background_action_wake">Enable wake-word service</string>
+    <string name="spm_perm_background_step_1">Open App info using the button below.</string>
+    <string name="spm_perm_background_step_2">Open App battery usage (or Battery) and enable Allow background usage.</string>
+    <string name="spm_perm_background_step_3">Return to %1$s — background readiness is checked automatically.</string>
+    <string name="spm_perm_background_step_wake">Tap Enable wake-word service below to activate on-device listening for \"%1$s\" using %2$s\'s existing voice service.</string>
+    <string name="spm_perm_background_step_mic">Grant the Microphone permission first. Android blocks starting a foreground microphone service until Microphone access is allowed.</string>
+    <string name="spm_perm_background_denied">Android still reports background usage as restricted for %1$s. Allow background activity in App info, then return here.</string>
+
+    <string name="spm_perm_battery_title">Battery optimization</string>
+    <string name="spm_perm_battery_why">Optional, but recommended so Android does not sleep %1$s during background wake-word listening or long voice replies.</string>
+    <string name="spm_perm_battery_status_on">Set to Unrestricted.</string>
+    <string name="spm_perm_battery_status_off">Optimized — optional setup recommended for reliability.</string>
+    <string name="spm_perm_battery_action">Open Battery Settings</string>
+    <string name="spm_perm_battery_step_1">Tap Open Battery Settings below (or use Open App info if your phone hides %1$s from the list).</string>
+    <string name="spm_perm_battery_step_2">Find %1$s and change battery usage from Optimized to Unrestricted.</string>
+    <string name="spm_perm_battery_step_3">Return to %1$s to verify the updated setting.</string>
+    <string name="spm_perm_battery_denied">Battery usage is still optimized. On many phones you must switch the filter to \"All apps\" or open App info directly.</string>
+
+    <string name="spm_perm_contacts_title">Contacts</string>
+    <string name="spm_perm_contacts_why">Optional. Allows %1$s to look up names, phone numbers, and emails when you ask to call or message someone by voice. Nothing is stored separately.</string>
+    <string name="spm_perm_contacts_status_on">Granted for voice calls and messages.</string>
+    <string name="spm_perm_contacts_status_off">Optional — grant to call or message people by name.</string>
+    <string name="spm_perm_contacts_action">Allow Contacts</string>
+    <string name="spm_perm_contacts_step_1">Tap Allow Contacts below.</string>
+    <string name="spm_perm_contacts_step_2">Tap Allow on Android\'s Contacts permission prompt.</string>
+    <string name="spm_perm_contacts_manual_1">Open Settings → Apps → %1$s → Permissions → Contacts.</string>
+    <string name="spm_perm_contacts_manual_2">Choose Allow and return to %1$s.</string>
+
+    <string name="spm_perm_calendar_title">Calendar</string>
+    <string name="spm_perm_calendar_why">Optional. Lets %1$s answer questions like \"What\'s on today?\" by reading your phone\'s calendar.</string>
+    <string name="spm_perm_calendar_status_on">Granted for schedule checks.</string>
+    <string name="spm_perm_calendar_status_off">Optional — grant so %1$s can read today\'s events.</string>
+    <string name="spm_perm_calendar_action">Allow Calendar</string>
+    <string name="spm_perm_calendar_step_1">Tap Allow Calendar below.</string>
+    <string name="spm_perm_calendar_step_2">Tap Allow on Android\'s Calendar permission prompt.</string>
+    <string name="spm_perm_calendar_manual_1">Open Settings → Apps → %1$s → Permissions → Calendar.</string>
+    <string name="spm_perm_calendar_manual_2">Choose Allow and return to %1$s.</string>
+
+    <string name="spm_perm_overlay_title">Display over other apps</string>
+    <string name="spm_perm_overlay_why">Optional. Enables %1$s\'s floating orb over other apps and smoother app launches when triggered from the background.</string>
+    <string name="spm_perm_overlay_status_on">Allowed for floating orb and background launches.</string>
+    <string name="spm_perm_overlay_status_off">Optional — needed only for the floating orb overlay.</string>
+    <string name="spm_perm_overlay_action">Open Overlay Settings</string>
+    <string name="spm_perm_overlay_step_1">Tap Open Overlay Settings below.</string>
+    <string name="spm_perm_overlay_step_2">Select %1$s from the list and switch \"Allow display over other apps\" On.</string>
+    <string name="spm_perm_overlay_step_3">Return to %1$s to verify automatically.</string>
+    <string name="spm_perm_overlay_denied">Display over other apps is still off. Find %1$s inside Special app access → Display over other apps and enable the toggle.</string>
+
+    <string name="spm_perm_alarms_title">Alarms &amp; reminders</string>
+    <string name="spm_perm_alarms_why">Optional. Lets %1$s deliver voice reminders at the exact minute you ask on Android 12 and newer.</string>
+    <string name="spm_perm_alarms_status_on">Exact reminder timing allowed.</string>
+    <string name="spm_perm_alarms_status_off">Optional — reminders may be slightly delayed.</string>
+    <string name="spm_perm_alarms_action">Open Alarm Settings</string>
+    <string name="spm_perm_alarms_step_1">Tap Open Alarm Settings below.</string>
+    <string name="spm_perm_alarms_step_2">Turn on \"Allow setting alarms and reminders\" for %1$s and return here.</string>
+    <string name="spm_perm_alarms_denied">Exact alarms and reminders remain off. Enable them under Special app access → Alarms &amp; reminders → %1$s.</string>
+
+    <!-- Generic denial & device-specific Android 14/OEM guidance -->
+    <string name="spm_reason_runtime_denied">Permission was denied on the prompt. Tap Retry to ask again, or enable it manually below.</string>
+    <string name="spm_reason_runtime_permanent">Android blocked showing the prompt again because it was previously denied. Enable it manually in App info using the steps below.</string>
+    <string name="spm_reason_unavailable">This phone does not expose a direct shortcut to that Settings screen. Follow the manual steps below to open it from Android Settings.</string>
+    <string name="spm_reason_settings_unchanged">Returned from Settings and this permission is still not enabled. Follow the manual steps below and tap Retry.</string>
+
+    <string name="spm_oem_battery_android14">On Android 14+, open App info → App battery usage, then tap the \"Allow background usage\" text (not just the switch) to select Unrestricted.</string>
+    <string name="spm_oem_battery_samsung">On Samsung One UI, open App info → Battery → Unrestricted.</string>
+    <string name="spm_oem_battery_xiaomi">On Xiaomi/Redmi/POCO, open App info → Battery saver → No restrictions (and enable Background autostart if shown).</string>
+    <string name="spm_oem_battery_oneplus">On OnePlus/OPPO/Realme, open App info → Battery usage → Allow background activity and Allow foreground activity.</string>
+    <string name="spm_oem_battery_vivo">On Vivo/iQOO, open App info → Battery → Allow high background power consumption.</string>
+    <string name="spm_oem_battery_generic">Open App info → Battery and choose Unrestricted or Allow background usage.</string>
+
+    <string name="spm_oem_accessibility_restricted">If the switch is greyed out on Android 13+, tap Open App info → ⋮ (top right) → Allow restricted settings, then return to Accessibility Settings.</string>
+    <string name="spm_oem_accessibility_samsung">On Samsung phones, look under Accessibility → Installed apps → %1$s.</string>
+    <string name="spm_oem_accessibility_xiaomi">On Xiaomi/Redmi/POCO, look under Additional settings → Accessibility → Downloaded apps → %1$s.</string>
 </resources>

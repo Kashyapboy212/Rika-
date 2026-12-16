@@ -118,4 +118,14 @@ class NavRouterSoundsTest {
         assertEquals(LocalCommand.TapNumber(4), LocalRouter.match("tab 4"))
         assertEquals(LocalCommand.TapNumber(3), LocalRouter.match("number 3"))
     }
+
+    @Test
+    fun wakeActivatedAndSleepCommandsRouteLocally() {
+        assertEquals(LocalCommand.Time, LocalRouter.match("Rika, what time is it?"))
+        assertEquals(LocalCommand.Torch(true), LocalRouter.match("Hey Rika, turn on the flashlight."))
+        assertEquals(LocalCommand.OpenApp("settings"), LocalRouter.match("Rika, open settings."))
+        assertEquals(LocalCommand.StopListening, LocalRouter.match("Rika sleep"))
+        assertEquals(LocalCommand.StopListening, LocalRouter.match("Rika stop listening"))
+        assertEquals(LocalCommand.TurnOff, LocalRouter.match("Rika off"))
+    }
 }

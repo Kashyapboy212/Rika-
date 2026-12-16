@@ -90,3 +90,10 @@ val Surface: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorSc
 val Muted: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onSurfaceVariant
 val Warning: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.tertiary
 
+// Semantic circular status indicator tokens for the Smart Permission Manager.
+val StatusGranted: Color
+    @Composable @ReadOnlyComposable get() = if (isSystemInDarkTheme()) Color(0xFF2EE59D) else Color(0xFF137333)
+val StatusMissing: Color
+    @Composable @ReadOnlyComposable get() = if (isSystemInDarkTheme()) Color(0xFFFF5C6C) else Color(0xFFC5221F)
+val StatusOptional: Color
+    @Composable @ReadOnlyComposable get() = if (isSystemInDarkTheme()) Color(0xFFFFC857) else Color(0xFFB06000)

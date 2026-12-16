@@ -79,9 +79,9 @@ class OpenWakeEngine(private val context: Context, private val detector: WakeWor
     }
 
     private companion object {
-        // openWakeWord's default is 0.5; real voices on the test phone scored 0.52-0.63 when heard.
-        const val THRESHOLD = 0.4f
-        const val VOICE_GATE = 0.1f
+        // Require a confident openWakeWord detection to avoid random speech/TV false wakes.
+        const val THRESHOLD = 0.52f
+        const val VOICE_GATE = 0.20f
     }
 }
 
@@ -139,35 +139,26 @@ class VoskWakeEngine(model: org.vosk.Model) : WakeEngine {
     }
 
     private fun judge(json: String, music: Boolean): Boolean {
-        // Under a video, bare "Rika" requires higher confidence; with an opener ("Hey Rika"), use the normal cut-off.
-        val withOpener = WakePhrase.confidence(json, needOpener = true)
-        val conf = when {
-            withOpener != null -> withOpener
-            music -> {
-                val name = WakePhrase.confidence(json) ?: return false
-                if (name < MUSIC_NAME_ONLY) return false.also { Diag.i("wake: name alone under media, conf %.2f, not enough".format(name)) }
-                name
-            }
-            else -> WakePhrase.confidence(json) ?: return false
-        }
+        val hit = WakePhrase.evaluateVoskWake(json, music)
         val note = if (music) ", music" else ""
-        if (conf >= MIN_CONF) {
-            Diag.i("wake: heard \"${WakePhrase.PHRASE}\" (offline, conf %.2f%s)".format(conf, note))
+        if (hit != null) {
+            Diag.i("wake: heard \"${WakePhrase.PHRASE}\" (offline, opener=${hit.hasOpener}, conf %.2f%s)".format(hit.confidence, note))
             return true
         }
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastNearMiss > 1_000) {
-            lastNearMiss = now // numbers only, to tune the cut-off on real voices
-            Diag.i("wake: near miss (offline, conf %.2f%s)".format(conf, note))
+        val rawConf = WakePhrase.confidence(json)
+        if (rawConf != null) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastNearMiss > 1_000) {
+                lastNearMiss = now // numbers only, to tune the cut-off on real voices
+                Diag.i("wake: rejected weak/noisy hit (offline, conf %.2f%s)".format(rawConf, note))
+            }
         }
         return false
     }
 
     private companion object {
-        const val MUSIC_NAME_ONLY = 0.68
-        // 160 ms in quiet rooms for fast continuous activation; 240 ms under playing media.
-        const val QUIET_STREAK = 2
-        const val MUSIC_STREAK = 3
-        const val MIN_CONF = 0.50
+        // 240 ms in quiet rooms for reliable activation; 320 ms under playing media.
+        const val QUIET_STREAK = 3
+        const val MUSIC_STREAK = 4
     }
 }

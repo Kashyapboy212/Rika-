@@ -140,6 +140,19 @@ private fun Content(
         }
         return
     }
+    var showPermissionManager by rememberSaveable { mutableStateOf(false) }
+    var permissionManagerAutoScanned by rememberSaveable { mutableStateOf(false) }
+    if (showPermissionManager) {
+        SmartPermissionScreen(
+            assistant = assistant,
+            autoScannedFromAccessibility = permissionManagerAutoScanned,
+            onClose = {
+                showPermissionManager = false
+                permissionManagerAutoScanned = false
+            },
+        )
+        return
+    }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
@@ -180,7 +193,10 @@ private fun Content(
                     assistant::clearActivity,
                     quiet = state.phase == app.shilex.android.assistant.Phase.Off && localPhase == LocalPhase.Idle && task == null,
                 )
-                Tab.Settings -> SettingsScreen(assistant)
+                Tab.Settings -> SettingsScreen(assistant) { autoScanned ->
+                    permissionManagerAutoScanned = autoScanned
+                    showPermissionManager = true
+                }
             }
         }
     }

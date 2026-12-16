@@ -8,7 +8,6 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import app.shilex.android.Diag
-import app.shilex.android.control.ControlService
 import app.shilex.android.data.Settings
 
 /**
@@ -46,7 +45,6 @@ class CommandListener(private val context: Context, private val events: Events) 
 
     fun listen(kind: String) {
         close()
-        ControlService.instance?.overlay?.showListening(true)
         if (kind == "offline") {
             Diag.i("local: listening (offline speech)")
             events.ready()

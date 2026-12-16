@@ -155,9 +155,13 @@ class VoiceService : Service() {
         }
     }
 
-    private fun onWake() {
+    private fun pauseWakeNow() {
         main.removeCallbacks(startWake)
         wake.stop()
+    }
+
+    private fun onWake() {
+        pauseWakeNow()
         // The wake phrase is activation only, never identity. On a locked phone it either points to
         // the phone's own unlock (control/LockScreen) or, if the user chose, allows only what is safe
         // for anyone near the phone (control/LockedUse); the screen stays locked either way.
@@ -174,8 +178,16 @@ class VoiceService : Service() {
             ControlSession.start(this) // the display stays awake until "Rika off" or the power button
         }
         if (Settings(this).localCommands && LocalTurn.get(this).start(fromWake = true)) return
-        listeningTone()
-        VoiceSession.get(this).start()
+        val hasKey = app.shilex.android.data.KeyVault(this).read(app.shilex.android.data.KeyVault.GEMINI_KEY) != null
+        if (!hasKey) {
+            Diag.w("wake: neither local recognizer nor Gemini key available")
+            LocalTurn.get(this).speak("Add a Gemini key in Settings, or turn on offline speech recognition.")
+            update()
+            return
+        }
+        LocalTurn.get(this).confirmBeforeCloud {
+            VoiceSession.get(this).start(fromWake = true)
+        }
     }
 
     private fun watchState() {
@@ -238,7 +250,7 @@ class VoiceService : Service() {
     // folded at the bottom of the shade and out of the status bar.
     private fun wakeNotification(state: WakeState) = builder(STANDBY_CHANNEL)
         .setContentTitle(
-            if (state == WakeState.MicBusy) "Microphone busy: another app is using it" else "Say \"${WakePhrase.PHRASE}\" to talk",
+            if (state == WakeState.MicBusy) "Microphone busy: another app is using it" else "Say \"${WakePhrase.PHRASE}\" or \"Hey ${WakePhrase.PHRASE}\"",
         )
         .setContentText(
             if (state == WakeState.MicBusy) {
@@ -377,6 +389,17 @@ class VoiceService : Service() {
             instance?.let {
                 it.setupActive = active
                 it.update()
+            }
+        }
+
+        /** Immediately stops any pending or running wake listener before switching mic sessions. */
+        fun pauseWakeImmediately() {
+            instance?.let {
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    it.pauseWakeNow()
+                } else {
+                    mainHandler.post { it.pauseWakeNow() }
+                }
             }
         }
 

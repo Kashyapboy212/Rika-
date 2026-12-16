@@ -117,6 +117,9 @@ class VoiceSession private constructor(private val app: Application) : LiveClien
     val level: StateFlow<Float> = _level.asStateFlow()
 
     @Volatile private var wanted = false; @Volatile private var startedAt = 0L
+    @Volatile private var wakeActivated = false
+    @Volatile private var awaitFirstReply = false
+    @Volatile private var lastTurnEndedAt = 0L
     @Volatile private var musicAsked = false // a tool started music: don't pause it again
     @Volatile private var pendingText: String? = null
     @Volatile private var replyInFlight = false // true while waiting for server TurnComplete on the active reply
@@ -164,16 +167,23 @@ class VoiceSession private constructor(private val app: Application) : LiveClien
     }
 
     /** Call only after the mic is allowed. [firstText], heard or typed, goes to Gemini as the user's turn. */
-    fun start(firstText: String? = null) {
+    fun start(firstText: String? = null, fromWake: Boolean = false) {
         // Typed during a session (floating orb): send now, or once connected.
-        if (wanted && firstText != null) return tools.userSpoke(firstText).also {
-            if (_state.value.phase == Phase.Connecting) pendingText = firstText else client.send(LiveProtocol.userTextMessage(firstText))
+        if (wanted && firstText != null) {
+            lastTurnEndedAt = 0L
+            return tools.userSpoke(firstText).also {
+                if (_state.value.phase == Phase.Connecting) pendingText = firstText else client.send(LiveProtocol.userTextMessage(firstText))
+            }
         }
         pendingText = firstText
         // Music playing would drown the user's voice; it resumes when the session ends.
         musicPause.pause()
         if (wanted) return
+        VoiceService.pauseWakeImmediately()
         wanted = true
+        wakeActivated = fromWake
+        awaitFirstReply = fromWake && firstText != null
+        lastTurnEndedAt = 0L
         retries = 0
         resumeHandle = null
         replyInFlight = false
@@ -184,7 +194,7 @@ class VoiceSession private constructor(private val app: Application) : LiveClien
         applyVoiceSettings()
         resetTurnLog()
         musicAsked = false
-        Diag.i("session: start (headphones=${headphonesConnected(app)})")
+        Diag.i("session: start (fromWake=$fromWake, headphones=${headphonesConnected(app)})")
         talkOver.reset(newConversation = true)
         VoiceService.start(app)
         ControlService.instance?.overlay?.stopped = false
@@ -197,9 +207,11 @@ class VoiceSession private constructor(private val app: Application) : LiveClien
             while (isActive) {
                 delay(WATCH_MS)
                 val speakingNow = replyInFlight || speaker.isBusy(tailMs = 1_500)
+                val now = SystemClock.elapsedRealtime()
                 if (speakingNow) {
                     musicChecks = 0
-                    lastActivity = SystemClock.elapsedRealtime()
+                    lastTurnEndedAt = 0L
+                    lastActivity = now
                     continue
                 }
                 // Music sounds like speech and keeps a session open forever. YouTube Music sometimes resumes by itself
@@ -214,7 +226,17 @@ class VoiceSession private constructor(private val app: Application) : LiveClien
                     musicPause.pause()
                 } else if (musicChecks >= 2) {
                     stop("music playing")
-                } else if (SystemClock.elapsedRealtime() - lastActivity > IDLE_MS) {
+                } else if (wakeActivated) {
+                    val timedOutFollowUp = lastTurnEndedAt > 0L && now - lastTurnEndedAt >= WAKE_FOLLOW_UP_MS
+                    val timedOutNoCommand = !heardUser && pendingText == null && lastTurnEndedAt == 0L && now - startedAt >= WAKE_IDLE_MS
+                    if (timedOutFollowUp) {
+                        VoiceService.stoppedTone()
+                        stop("follow-up timeout")
+                    } else if (timedOutNoCommand) {
+                        VoiceService.stoppedTone()
+                        stop("no command after activation")
+                    }
+                } else if (now - lastActivity > IDLE_MS) {
                     stop("idle for 3 minutes")
                     _state.update { it.copy(problem = VoiceService.IDLE_PROBLEM) }
                 }
@@ -228,6 +250,9 @@ class VoiceSession private constructor(private val app: Application) : LiveClien
         // One Gemini conversation in which the user was heard counts as one task (opt-in usage counts).
         if (wanted && lastActivity > startedAt) UsageStats.geminiDone(app, reason, SystemClock.elapsedRealtime() - startedAt)
         wanted = false
+        wakeActivated = false
+        awaitFirstReply = false
+        lastTurnEndedAt = 0L
         replyInFlight = false
         pendingReconnect = false
         droppingReply = false
@@ -348,6 +373,7 @@ class VoiceSession private constructor(private val app: Application) : LiveClien
                 turnDoneJob?.cancel()
                 turnDoneJob = null
                 replyInFlight = true
+                lastTurnEndedAt = 0L
                 lastActivity = SystemClock.elapsedRealtime()
                 if (!replyStarted) {
                     replyStarted = true
@@ -364,6 +390,7 @@ class VoiceSession private constructor(private val app: Application) : LiveClien
                 wave.watch(settings.waveToStop)
             }
             is LiveEvent.UserText -> {
+                lastTurnEndedAt = 0L
                 lastActivity = SystemClock.elapsedRealtime()
                 if (!heardUser) {
                     Diag.i("user: speech heard")
@@ -376,6 +403,7 @@ class VoiceSession private constructor(private val app: Application) : LiveClien
             is LiveEvent.AssistantText -> if (!droppingReply) {
                 turnDoneJob?.cancel()
                 turnDoneJob = null
+                lastTurnEndedAt = 0L
                 lastActivity = SystemClock.elapsedRealtime()
                 _state.update { it.copy(lines = transcript.add(fromUser = false, event.text)) }
             }
@@ -392,6 +420,8 @@ class VoiceSession private constructor(private val app: Application) : LiveClien
                 droppingReply = false
                 replyInFlight = false
                 replyStarted = false
+                awaitFirstReply = false
+                lastTurnEndedAt = 0L
                 speaker.flush("server interrupted (talkOver=${settings.talkOver})")
                 updateSpeakingProtection(false)
                 transcript.endTurn()
@@ -408,6 +438,8 @@ class VoiceSession private constructor(private val app: Application) : LiveClien
                     while (wanted && (replyInFlight || speaker.isBusy(tailMs = 350))) delay(60)
                     if (!wanted || replyInFlight) return@launch
                     Diag.i("reply: playback drained completely (screenVisible=$screenVisible)")
+                    awaitFirstReply = false
+                    lastTurnEndedAt = SystemClock.elapsedRealtime()
                     wave.watch(false)
                     updateSpeakingProtection(false)
                     if (_state.value.phase == Phase.Speaking) {
@@ -465,6 +497,10 @@ class VoiceSession private constructor(private val app: Application) : LiveClien
     }
 
     private fun onMicChunk(raw: ByteArray) {
+        if (awaitFirstReply) {
+            mutedChunks++
+            return
+        }
         val pcm = talkOver.clean(raw)
         val echoRisk = settings.halfDuplex && !headphonesConnected(app)
         // Hold the microphone silent while RIKA is generating or speaking (including brief network pauses)
@@ -515,8 +551,10 @@ class VoiceSession private constructor(private val app: Application) : LiveClien
         private const val MAX_RETRIES = 3
         private const val FIRST_AUDIO_WAIT_MS = 4_000L
         private const val IDLE_MS = 3 * 60_000L
+        private const val WAKE_IDLE_MS = 8_000L
+        private const val WAKE_FOLLOW_UP_MS = 6_000L
         private const val LOUD_LEVEL = 3_000f // a clear voice near the phone
-        private const val WATCH_MS = 3_000L
+        private const val WATCH_MS = 1_000L
 
         @Volatile private var instance: VoiceSession? = null
 

@@ -191,7 +191,8 @@ object NavRouter {
             "rika bandh|rika bund karo|rika bund ho jao)$",
     )
     private val STOP_LISTENING = Regex(
-        "^(stop listening|stop listening now|you can stop listening|sunna band karo|sunna band kar do|sunna band|mat suno|ab mat suno|listening band karo|stop sunna)$",
+        "^(stop listening|stop listening now|you can stop listening|sleep|go to sleep|sleep now|standby|stand by|so jao|" +
+            "sunna band karo|sunna band kar do|sunna band|mat suno|ab mat suno|listening band karo|stop sunna)$",
     )
     /** Words that mark dictation or a message: the rest is content, not a command. */
     private val DICTATION = Regex("\\b(type|write|likho|likh do|dictate|message|msg|text to|send|bhejo|saying|that says|reply|bolo ki|ko bolo|whatsapp|sms|email)\\b")

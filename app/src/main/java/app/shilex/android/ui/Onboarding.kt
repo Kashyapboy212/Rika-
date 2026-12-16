@@ -1,16 +1,7 @@
 package app.shilex.android.ui
 
-import android.Manifest
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -52,40 +43,31 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.core.app.ActivityCompat
-import androidx.core.app.NotificationManagerCompat
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.shilex.android.Branding
 import app.shilex.android.R
 import app.shilex.android.assistant.AssistantViewModel
 import app.shilex.android.assistant.Phase
-import app.shilex.android.assistant.VoiceService
 import app.shilex.android.wake.WakePhrase
 import kotlinx.coroutines.delay
 
 private enum class Step { Welcome, Key, Accessibility, Permissions, Verify, Ready }
-
-private data class SetupSnapshot(
-    val accessibility: AccessibilityState,
-    val microphone: Boolean,
-    val notifications: Boolean,
-    val batteryUnrestricted: Boolean,
-)
 
 private const val CONNECT_RECHECK_ATTEMPTS = 4
 private const val CONNECT_RECHECK_DELAY_MS = 500L
 
 /**
  * First-launch onboarding sequence:
- * 1. Welcome, 2. Gemini API key, 3. Accessibility permission,
- * 4. Remaining required permissions, 5. Final setup verification, 6. RIKA ready.
+ * 1. Welcome, 2. Gemini API key, 3. Accessibility permission (auto-advances into the Smart
+ * Permission Manager scan once verified), 4. Smart Permission Manager (remaining permissions),
+ * 5. Final setup verification, 6. RIKA Ready.
  */
 @Composable
 fun Onboarding(assistant: AssistantViewModel, hasKey: Boolean, onFinished: () -> Unit) {
     val keyOnlyMode = assistant.onboarded && assistant.addingKey
     var index by rememberSaveable { mutableIntStateOf(if (keyOnlyMode) Step.Key.ordinal else 0) }
     var returnToVerify by rememberSaveable { mutableStateOf(false) }
+    var autoScannedFromAccessibility by rememberSaveable { mutableStateOf(false) }
     val step = Step.entries[index]
 
     val goNext: () -> Unit = {
@@ -159,8 +141,15 @@ fun Onboarding(assistant: AssistantViewModel, hasKey: Boolean, onFinished: () ->
                     when (shown) {
                         Step.Welcome -> WelcomeStep(goNext)
                         Step.Key -> KeyStep(assistant, hasKey, keyOnlyMode, goNext)
-                        Step.Accessibility -> AccessibilityStep(goNext)
-                        Step.Permissions -> PermissionsStep(assistant, goNext)
+                        Step.Accessibility -> AccessibilityStep(
+                            onNext = goNext,
+                            onAutoVerified = {
+                                autoScannedFromAccessibility = true
+                                returnToVerify = false
+                                index = Step.Permissions.ordinal
+                            },
+                        )
+                        Step.Permissions -> PermissionsStep(assistant, autoScannedFromAccessibility, goNext)
                         Step.Verify -> VerificationStep(assistant, hasKey, jumpFromVerify, goNext)
                         Step.Ready -> ReadyStep(onFinished)
                     }
@@ -247,13 +236,16 @@ private fun KeyStep(
 }
 
 @Composable
-private fun AccessibilityStep(onNext: () -> Unit) {
+private fun AccessibilityStep(onNext: () -> Unit, onAutoVerified: () -> Unit) {
     val context = LocalContext.current
     var state by remember { mutableStateOf(readAccessibilityState(context)) }
+    var sawInactive by rememberSaveable { mutableStateOf(state != AccessibilityState.Active) }
     var recheckTick by remember { mutableIntStateOf(0) }
 
     val refresh: () -> Unit = {
-        state = readAccessibilityState(context)
+        val current = readAccessibilityState(context)
+        if (current != AccessibilityState.Active) sawInactive = true
+        state = current
         recheckTick++
     }
 
@@ -263,33 +255,36 @@ private fun AccessibilityStep(onNext: () -> Unit) {
     }
 
     LaunchedEffect(state, recheckTick) {
+        if (state == AccessibilityState.Active && sawInactive) {
+            sawInactive = false
+            onAutoVerified()
+            return@LaunchedEffect
+        }
         if (state == AccessibilityState.Connecting) {
             repeat(CONNECT_RECHECK_ATTEMPTS) {
                 delay(CONNECT_RECHECK_DELAY_MS)
                 val updated = readAccessibilityState(context)
                 state = updated
+                if (updated == AccessibilityState.Active && sawInactive) {
+                    sawInactive = false
+                    onAutoVerified()
+                    return@LaunchedEffect
+                }
                 if (updated != AccessibilityState.Connecting) return@LaunchedEffect
             }
         }
     }
 
     val serviceLabel = stringResource(R.string.control_label)
-    val (statusDetail, pillLabel, pillColor) = when (state) {
-        AccessibilityState.Active -> Triple(
-            stringResource(R.string.onboarding_accessibility_status_active),
-            stringResource(R.string.onboarding_accessibility_pill_active),
-            Accent,
-        )
-        AccessibilityState.Connecting -> Triple(
-            stringResource(R.string.onboarding_accessibility_status_connecting),
-            stringResource(R.string.onboarding_accessibility_pill_connecting),
-            Warning,
-        )
-        AccessibilityState.Off -> Triple(
-            stringResource(R.string.onboarding_accessibility_status_off),
-            stringResource(R.string.onboarding_accessibility_pill_off),
-            Warning,
-        )
+    val dotStatus = when (state) {
+        AccessibilityState.Active -> PermissionStatus.Granted
+        AccessibilityState.Connecting -> PermissionStatus.OptionalOrSetup
+        AccessibilityState.Off -> PermissionStatus.Missing
+    }
+    val statusDetail = when (state) {
+        AccessibilityState.Active -> stringResource(R.string.onboarding_accessibility_status_active)
+        AccessibilityState.Connecting -> stringResource(R.string.onboarding_accessibility_status_connecting)
+        AccessibilityState.Off -> stringResource(R.string.onboarding_accessibility_status_off)
     }
 
     Page(
@@ -297,8 +292,18 @@ private fun AccessibilityStep(onNext: () -> Unit) {
         detail = stringResource(R.string.onboarding_accessibility_detail, Branding.ASSISTANT_NAME),
     ) {
         Section(stringResource(R.string.onboarding_accessibility_status_section)) {
-            InfoRow(serviceLabel, statusDetail) {
-                Pill(pillLabel, pillColor, dot = false)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PermissionStatusDot(dotStatus, serviceLabel, size = 10.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(serviceLabel, style = MaterialTheme.typography.titleMedium)
+                    Text(statusDetail, style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.padding(top = 2.dp))
+                }
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -318,9 +323,10 @@ private fun AccessibilityStep(onNext: () -> Unit) {
                 GuideLine(3, stringResource(R.string.onboarding_accessibility_step_3, Branding.ASSISTANT_NAME, serviceLabel))
                 GuideLine(4, stringResource(R.string.onboarding_accessibility_step_4, Branding.ASSISTANT_NAME))
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val tip = permissionDeviceTip(ManagedPermissionId.Accessibility)
+            if (tip != null) {
                 Text(
-                    stringResource(R.string.onboarding_accessibility_restricted_hint),
+                    tip,
                     style = MaterialTheme.typography.bodySmall,
                     color = Muted,
                     modifier = Modifier.padding(top = 12.dp),
@@ -329,7 +335,7 @@ private fun AccessibilityStep(onNext: () -> Unit) {
             Spacer(Modifier.height(20.dp))
             Primary(
                 label = stringResource(R.string.onboarding_accessibility_enable_button),
-                onClick = { openAccessibilitySettings(context) },
+                onClick = { openManagedPermissionSettings(context, ManagedPermissionId.Accessibility) },
                 tag = "onboarding_enable_accessibility_button",
             )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -372,7 +378,7 @@ private fun AccessibilityStep(onNext: () -> Unit) {
             )
             Spacer(Modifier.height(6.dp))
             TextButton(
-                onClick = { openAccessibilitySettings(context) },
+                onClick = { openManagedPermissionSettings(context, ManagedPermissionId.Accessibility) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
@@ -385,130 +391,20 @@ private fun AccessibilityStep(onNext: () -> Unit) {
 }
 
 @Composable
-private fun PermissionsStep(assistant: AssistantViewModel, onNext: () -> Unit) {
-    val context = LocalContext.current
-    val activity = remember(context) { context.findActivity() }
-    var snapshot by remember { mutableStateOf(readSetupSnapshot(context, assistant)) }
-    var askedMic by rememberSaveable { mutableStateOf(false) }
-    var askedNotifications by rememberSaveable { mutableStateOf(false) }
-    var wakeOn by remember { mutableStateOf(assistant.wakeWordOn) }
-
-    val refresh: () -> Unit = {
-        snapshot = readSetupSnapshot(context, assistant)
-        wakeOn = assistant.wakeWordOn
-    }
-
-    val requestMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        askedMic = true
-        if (granted && VoiceService.wakeWordWanted(context)) {
-            VoiceService.start(context)
-        }
-        refresh()
-    }
-
-    val requestNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        askedNotifications = true
-        refresh()
-    }
-
-    LifecycleResumeEffect(Unit) {
-        refresh()
-        onPauseOrDispose { }
-    }
-
+private fun PermissionsStep(
+    assistant: AssistantViewModel,
+    autoScannedFromAccessibility: Boolean,
+    onNext: () -> Unit,
+) {
     Page(
-        title = stringResource(R.string.onboarding_permissions_title),
+        title = stringResource(R.string.spm_screen_title),
         detail = stringResource(R.string.onboarding_permissions_detail, Branding.ASSISTANT_NAME),
     ) {
-        Section(stringResource(R.string.onboarding_permissions_section)) {
-            InfoRow(
-                title = stringResource(R.string.onboarding_perm_mic_title),
-                detail = stringResource(R.string.onboarding_perm_mic_detail, WakePhrase.PHRASE),
-            ) {
-                if (snapshot.microphone) {
-                    Pill(stringResource(R.string.onboarding_pill_allowed), Accent, dot = false)
-                } else {
-                    ActionLink(
-                        label = stringResource(R.string.onboarding_allow),
-                        tag = "onboarding_allow_mic_button",
-                    ) {
-                        val permanentlyDenied = askedMic && activity != null &&
-                            !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.RECORD_AUDIO)
-                        if (permanentlyDenied) {
-                            openAppInfoSettings(context)
-                        } else {
-                            requestMic.launch(Manifest.permission.RECORD_AUDIO)
-                        }
-                    }
-                }
-            }
-            RowDivider()
-            InfoRow(
-                title = stringResource(R.string.onboarding_perm_notifications_title),
-                detail = stringResource(R.string.onboarding_perm_notifications_detail),
-            ) {
-                if (snapshot.notifications) {
-                    Pill(stringResource(R.string.onboarding_pill_allowed), Accent, dot = false)
-                } else {
-                    ActionLink(
-                        label = stringResource(R.string.onboarding_allow),
-                        tag = "onboarding_allow_notifications_button",
-                    ) {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            val permanentlyDenied = askedNotifications && activity != null &&
-                                !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
-                            if (permanentlyDenied) {
-                                openNotificationSettings(context)
-                            } else {
-                                requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            }
-                        } else {
-                            openNotificationSettings(context)
-                        }
-                    }
-                }
-            }
-            RowDivider()
-            InfoRow(
-                title = stringResource(R.string.onboarding_perm_battery_title),
-                detail = stringResource(R.string.onboarding_perm_battery_detail, Branding.ASSISTANT_NAME),
-            ) {
-                if (snapshot.batteryUnrestricted) {
-                    Pill(stringResource(R.string.onboarding_pill_unrestricted), Accent, dot = false)
-                } else {
-                    ActionLink(
-                        label = stringResource(R.string.onboarding_open),
-                        tag = "onboarding_battery_settings_button",
-                    ) {
-                        openBatteryOptimizationSettings(context)
-                    }
-                }
-            }
-        }
-
-        if (assistant.wakeWordAvailable && snapshot.microphone) {
-            Spacer(Modifier.height(16.dp))
-            Section(stringResource(R.string.onboarding_hands_free_section)) {
-                SwitchRow(
-                    title = stringResource(R.string.onboarding_wake_word_title),
-                    detail = stringResource(R.string.onboarding_wake_word_detail, WakePhrase.PHRASE),
-                    checked = wakeOn,
-                ) { enabled ->
-                    wakeOn = enabled
-                    assistant.setWakeWord(enabled)
-                }
-                if (assistant.voiceSamplesAvailable) {
-                    VoiceSetupRow(
-                        assistant.voiceSaved,
-                        assistant::recordVoiceSample,
-                        assistant::saveVoice,
-                        assistant::forgetVoice,
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.height(24.dp))
+        SmartPermissionManagerPanel(
+            assistant = assistant,
+            autoScannedFromAccessibility = autoScannedFromAccessibility,
+        )
+        Spacer(Modifier.height(20.dp))
         Primary(
             label = stringResource(R.string.onboarding_continue),
             onClick = onNext,
@@ -525,11 +421,11 @@ private fun VerificationStep(
     onNext: () -> Unit,
 ) {
     val context = LocalContext.current
-    var snapshot by remember { mutableStateOf(readSetupSnapshot(context, assistant)) }
+    var items by remember { mutableStateOf(scanSmartPermissions(context, assistant)) }
     var recheckTick by remember { mutableIntStateOf(0) }
 
     val refresh: () -> Unit = {
-        snapshot = readSetupSnapshot(context, assistant)
+        items = scanSmartPermissions(context, assistant)
         recheckTick++
     }
 
@@ -538,105 +434,98 @@ private fun VerificationStep(
         onPauseOrDispose { }
     }
 
-    LaunchedEffect(snapshot.accessibility, recheckTick) {
-        if (snapshot.accessibility == AccessibilityState.Connecting) {
+    val isConnecting = items.any { it.isConnecting }
+    LaunchedEffect(isConnecting, recheckTick) {
+        if (isConnecting) {
             repeat(CONNECT_RECHECK_ATTEMPTS) {
                 delay(CONNECT_RECHECK_DELAY_MS)
-                val updated = readSetupSnapshot(context, assistant)
-                snapshot = updated
-                if (updated.accessibility != AccessibilityState.Connecting) return@LaunchedEffect
+                val updated = scanSmartPermissions(context, assistant)
+                items = updated
+                if (updated.none { it.isConnecting }) return@LaunchedEffect
             }
         }
     }
 
-    val accessibilityActive = snapshot.accessibility == AccessibilityState.Active
-    val allReady = hasKey && accessibilityActive && snapshot.microphone &&
-        snapshot.notifications && snapshot.batteryUnrestricted
-    val coreReady = accessibilityActive && snapshot.microphone && snapshot.notifications
+    val summary = remember(items) { summarizeSmartPermissions(items) }
+    val allReady = hasKey && summary.allGranted
 
     Page(
         title = stringResource(R.string.onboarding_verify_title),
         detail = stringResource(R.string.onboarding_verify_detail),
     ) {
         Section(stringResource(R.string.onboarding_verify_section)) {
-            InfoRow(
-                title = stringResource(R.string.onboarding_verify_key_title),
-                detail = stringResource(
-                    if (hasKey) R.string.onboarding_verify_key_on else R.string.onboarding_verify_key_off,
-                ),
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
+                val keyTitle = stringResource(R.string.onboarding_verify_key_title)
+                PermissionStatusDot(
+                    if (hasKey) PermissionStatus.Granted else PermissionStatus.OptionalOrSetup,
+                    keyTitle,
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(keyTitle, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        stringResource(if (hasKey) R.string.onboarding_verify_key_on else R.string.onboarding_verify_key_off),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Muted,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
                 if (hasKey) {
-                    Pill(stringResource(R.string.onboarding_pill_connected), Accent, dot = false)
+                    Text(stringResource(R.string.onboarding_pill_connected), style = MaterialTheme.typography.labelMedium, color = StatusGranted)
                 } else {
                     ActionLink(stringResource(R.string.onboarding_add), "onboarding_verify_key_button") {
                         onJumpTo(Step.Key)
                     }
                 }
             }
-            RowDivider()
-            InfoRow(
-                title = stringResource(R.string.onboarding_verify_accessibility_title),
-                detail = when (snapshot.accessibility) {
-                    AccessibilityState.Active -> stringResource(R.string.onboarding_verify_accessibility_on)
-                    AccessibilityState.Connecting -> stringResource(R.string.onboarding_verify_accessibility_connecting)
-                    AccessibilityState.Off -> stringResource(R.string.onboarding_verify_accessibility_off, Branding.ASSISTANT_NAME)
-                },
-            ) {
-                when (snapshot.accessibility) {
-                    AccessibilityState.Active ->
-                        Pill(stringResource(R.string.onboarding_accessibility_pill_active), Accent, dot = false)
-                    AccessibilityState.Connecting ->
-                        Pill(stringResource(R.string.onboarding_accessibility_pill_connecting), Warning, dot = false)
-                    AccessibilityState.Off ->
-                        ActionLink(stringResource(R.string.onboarding_enable), "onboarding_verify_accessibility_button") {
-                            onJumpTo(Step.Accessibility)
+            items.forEach { item ->
+                RowDivider()
+                val label = permissionTitle(item.id)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PermissionStatusDot(item.status, label)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(label, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            permissionStatusLine(item),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Muted,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    when {
+                        item.status == PermissionStatus.Granted -> Text(
+                            stringResource(R.string.spm_row_granted),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = StatusGranted,
+                        )
+                        item.isConnecting -> Text(
+                            stringResource(R.string.spm_row_connecting),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = StatusOptional,
+                        )
+                        else -> ActionLink(
+                            label = stringResource(
+                                if (item.id == ManagedPermissionId.Accessibility) R.string.onboarding_enable else R.string.spm_row_setup,
+                            ),
+                            tag = "onboarding_verify_${item.id.name.lowercase()}_button",
+                        ) {
+                            onJumpTo(
+                                if (item.id == ManagedPermissionId.Accessibility) Step.Accessibility else Step.Permissions,
+                            )
                         }
-                }
-            }
-            RowDivider()
-            InfoRow(
-                title = stringResource(R.string.onboarding_perm_mic_title),
-                detail = if (snapshot.microphone) {
-                    stringResource(R.string.onboarding_verify_mic_on)
-                } else {
-                    stringResource(R.string.onboarding_verify_mic_off, Branding.ASSISTANT_NAME)
-                },
-            ) {
-                if (snapshot.microphone) {
-                    Pill(stringResource(R.string.onboarding_pill_allowed), Accent, dot = false)
-                } else {
-                    ActionLink(stringResource(R.string.onboarding_allow), "onboarding_verify_mic_button") {
-                        onJumpTo(Step.Permissions)
-                    }
-                }
-            }
-            RowDivider()
-            InfoRow(
-                title = stringResource(R.string.onboarding_perm_notifications_title),
-                detail = stringResource(
-                    if (snapshot.notifications) R.string.onboarding_verify_notifications_on else R.string.onboarding_verify_notifications_off,
-                ),
-            ) {
-                if (snapshot.notifications) {
-                    Pill(stringResource(R.string.onboarding_pill_allowed), Accent, dot = false)
-                } else {
-                    ActionLink(stringResource(R.string.onboarding_allow), "onboarding_verify_notifications_button") {
-                        onJumpTo(Step.Permissions)
-                    }
-                }
-            }
-            RowDivider()
-            InfoRow(
-                title = stringResource(R.string.onboarding_perm_battery_title),
-                detail = stringResource(
-                    if (snapshot.batteryUnrestricted) R.string.onboarding_verify_battery_on else R.string.onboarding_verify_battery_off,
-                ),
-            ) {
-                if (snapshot.batteryUnrestricted) {
-                    Pill(stringResource(R.string.onboarding_pill_unrestricted), Accent, dot = false)
-                } else {
-                    ActionLink(stringResource(R.string.onboarding_open), "onboarding_verify_battery_button") {
-                        openBatteryOptimizationSettings(context)
                     }
                 }
             }
@@ -646,12 +535,12 @@ private fun VerificationStep(
             text = stringResource(
                 when {
                     allReady -> R.string.onboarding_verify_summary_all
-                    coreReady -> R.string.onboarding_verify_summary_core
+                    summary.allRequiredGranted -> R.string.onboarding_verify_summary_core
                     else -> R.string.onboarding_verify_summary_missing
                 },
             ),
             style = MaterialTheme.typography.bodyMedium,
-            color = if (allReady) Accent else Muted,
+            color = if (summary.allRequiredGranted) StatusGranted else Muted,
             modifier = Modifier.padding(top = 14.dp),
         )
 
@@ -677,7 +566,7 @@ private fun VerificationStep(
 @Composable
 private fun ReadyStep(onFinished: () -> Unit) {
     Page(
-        title = stringResource(R.string.onboarding_ready_title, Branding.ASSISTANT_NAME),
+        title = stringResource(R.string.spm_ready_title),
         detail = stringResource(R.string.onboarding_ready_detail, WakePhrase.PHRASE),
     ) {
         Box(
@@ -792,45 +681,4 @@ private fun Progress(index: Int, modifier: Modifier) {
             )
         }
     }
-}
-
-private fun readSetupSnapshot(context: Context, assistant: AssistantViewModel): SetupSnapshot {
-    val micGranted = ContextCompat.checkSelfPermission(
-        context,
-        Manifest.permission.RECORD_AUDIO,
-    ) == PackageManager.PERMISSION_GRANTED
-    val notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
-    val notificationsGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        notificationsEnabled && ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.POST_NOTIFICATIONS,
-        ) == PackageManager.PERMISSION_GRANTED
-    } else {
-        notificationsEnabled
-    }
-    return SetupSnapshot(
-        accessibility = readAccessibilityState(context),
-        microphone = micGranted,
-        notifications = notificationsGranted,
-        batteryUnrestricted = assistant.batteryExempt,
-    )
-}
-
-private fun openNotificationSettings(context: Context) {
-    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    runCatching { context.startActivity(intent) }.onFailure { openAppInfoSettings(context) }
-}
-
-private fun openBatteryOptimizationSettings(context: Context) {
-    val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    runCatching { context.startActivity(intent) }.onFailure { openAppInfoSettings(context) }
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }

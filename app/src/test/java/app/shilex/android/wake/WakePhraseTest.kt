@@ -53,6 +53,35 @@ class WakePhraseTest {
     }
 
     @Test
+    fun strictWakeEvaluationAcceptsRikaAndHeyRikaAndRejectsConversationOrTv() {
+        val bareRika = """{"result":[{"word":"rica","conf":0.78}]}"""
+        val heyRika = """{"result":[{"word":"hey","conf":0.75},{"word":"rica","conf":0.68}]}"""
+        val weakBare = """{"result":[{"word":"rica","conf":0.60}]}"""
+        val weakOpener = """{"result":[{"word":"hey","conf":0.25},{"word":"rica","conf":0.95}]}"""
+        val conversationMidSentence = """{"result":[{"word":"[unk]","conf":0.9},{"word":"rica","conf":0.95}]}"""
+        val tvDialogue = """{"result":[{"word":"rica","conf":0.9},{"word":"[unk]","conf":0.9},{"word":"[unk]","conf":0.9}]}"""
+        val pureNoise = """{"result":[{"word":"[unk]","conf":0.95}]}"""
+
+        assertEquals("rica", WakePhrase.evaluateVoskWake(bareRika, music = false)?.word)
+        assertEquals(true, WakePhrase.evaluateVoskWake(heyRika, music = false)?.hasOpener)
+
+        // Normal speech, weak detections, mid-sentence mentions, and TV dialogue stay ignored.
+        assertNull(WakePhrase.evaluateVoskWake(weakBare, music = false))
+        assertNull(WakePhrase.evaluateVoskWake(weakOpener, music = false))
+        assertNull(WakePhrase.evaluateVoskWake(conversationMidSentence, music = false))
+        assertNull(WakePhrase.evaluateVoskWake(tvDialogue, music = false))
+        assertNull(WakePhrase.evaluateVoskWake(pureNoise, music = false))
+
+        // Under TV/music audio, bare name below 0.82 or any trailing [unk] is rejected while clear "Hey Rika" works.
+        assertNull(WakePhrase.evaluateVoskWake(bareRika, music = true))
+        assertNull(WakePhrase.evaluateVoskWake(heyRika, music = true))
+        val strongHeyRika = """{"result":[{"word":"hey","conf":0.85},{"word":"rica","conf":0.80}]}"""
+        val trailingUnkWithMusic = """{"result":[{"word":"rica","conf":0.95},{"word":"[unk]","conf":0.8}]}"""
+        assertEquals(true, WakePhrase.evaluateVoskWake(strongHeyRika, music = true)?.hasOpener)
+        assertNull(WakePhrase.evaluateVoskWake(trailingUnkWithMusic, music = true))
+    }
+
+    @Test
     fun backoffGrowsAndCaps() {
         assertEquals(2_000L, WakeListener.backoffMs(1))
         assertEquals(60_000L, WakeListener.backoffMs(20))

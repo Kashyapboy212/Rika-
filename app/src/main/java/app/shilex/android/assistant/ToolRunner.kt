@@ -189,16 +189,17 @@ class ToolRunner(
         }
     }
 
-    /** "Turn off Jarvis" or "microphone off" said inside a Gemini chat works as it does on the phone. */
+    /** "Turn off Rika", "Rika sleep", "Rika stop listening", or "microphone off" inside a Gemini chat. */
     private fun offCommand(said: String) {
-        // While a message is being written, "Jarvis band karo" may be its words, not a command.
+        // While a message is being written, "Rika band karo" may be its words, not a command.
         if (offDone || android.os.SystemClock.elapsedRealtime() - dictatingAt < DICTATION_MS) return
         val words = app.shilex.android.local.HindiWords.latin(said).lowercase().replace(Regex("[^a-z ]"), " ").trim().split(Regex("\\s+"))
         val endings = (1..minOf(5, words.size)).map { words.takeLast(it).joinToString(" ") }
         val command = when {
             NavRouter.endsWithTurnOff(said) -> LocalCommand.TurnOff
             endings.any { NavRouter.match(it) == LocalCommand.HandsFreeOff } -> LocalCommand.HandsFreeOff
-            // A plain "stop" ends the chat only (Gemini often mishears "Jarvis": "John Wick ban karo").
+            endings.any { NavRouter.match(it) == LocalCommand.StopListening } -> LocalCommand.StopListening
+            // A plain "stop" ends the chat only.
             endings.any { it in CHAT_STOPS } -> {
                 offDone = true
                 Diag.i("tool: chat ended by the user")
@@ -211,6 +212,9 @@ class ToolRunner(
         }
         offDone = true
         android.os.Handler(android.os.Looper.getMainLooper()).post {
+            if (command == LocalCommand.StopListening) {
+                app.shilex.android.assistant.VoiceSession.get(context).stop("stop listening by voice")
+            }
             LocalTurn.get(context).speak(LocalActions(context).run(command).reply)
         }
     }

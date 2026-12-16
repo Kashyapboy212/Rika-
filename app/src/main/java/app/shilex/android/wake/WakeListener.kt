@@ -256,7 +256,7 @@ class WakeListener(private val context: Context, private val onWake: () -> Unit)
     companion object {
         const val CHUNK = WakeWordModel.CHUNK
         private const val COOLDOWN_MS = 2_000L
-        private const val JOIN_MS = 500L
+        private const val JOIN_MS = 800L
         private const val MUSIC_CHECK_CHUNKS = 12 // about once a second
         private const val PREROLL_CHUNKS = 32 // more than openWakeWord needs to settle after a reset
         private const val STATS_CHUNKS = 750 // one minute

@@ -134,4 +134,59 @@ object WakePhrase {
         }
         return best
     }
+
+    data class WakeHit(val word: String, val confidence: Double, val hasOpener: Boolean)
+
+    /**
+     * Evaluates a Vosk final/partial result against stricter wake-word thresholds so random
+     * conversation, TV dialogue, or background music does not falsely activate RIKA.
+     */
+    fun evaluateVoskWake(resultJson: String, music: Boolean): WakeHit? {
+        val words = runCatching { JSONObject(resultJson).optJSONArray("result") }.getOrNull() ?: return null
+        if (words.length() == 0) return null
+        val heard = (0 until words.length()).map { words.getJSONObject(it) }
+        val unknownCount = heard.count { w ->
+            val token = w.optString("word").lowercase().trim()
+            token.isEmpty() || token == "[unk]"
+        }
+        // Multiple unknown words mean ongoing background speech/TV dialogue rather than addressing RIKA.
+        if (unknownCount >= 2) return null
+
+        var best: WakeHit? = null
+        heard.forEachIndexed { i, w ->
+            val word = w.optString("word")
+            if (!isNameWord(word)) return@forEachIndexed
+            val prev = if (i > 0) heard[i - 1] else null
+            val hasOpener = prev != null && i == 1 && prev.optString("word").lowercase() in OPENERS
+            // Accept only utterance-initial "Rika" or "<opener> Rika" at index 1.
+            if (!hasOpener && i != 0) return@forEachIndexed
+
+            val conf = w.optDouble("conf", 0.0)
+            val openerConf = prev?.optDouble("conf", 0.0) ?: 1.0
+            val minOpenerConf = if (music) MIN_OPENER_CONF_MUSIC else MIN_OPENER_CONF
+            if (hasOpener && openerConf < minOpenerConf) return@forEachIndexed
+
+            val minConf = when {
+                unknownCount > 0 && music -> return@forEachIndexed
+                unknownCount > 0 -> MIN_CONF_WITH_TRAILING_UNK
+                music && hasOpener -> MIN_CONF_MUSIC_OPENER
+                music -> MIN_CONF_MUSIC_NAME
+                hasOpener -> MIN_CONF_QUIET_OPENER
+                else -> MIN_CONF_QUIET_NAME
+            }
+            val currentBest = best
+            if (conf >= minConf && (currentBest == null || conf > currentBest.confidence)) {
+                best = WakeHit(word = word, confidence = conf, hasOpener = hasOpener)
+            }
+        }
+        return best
+    }
+
+    private const val MIN_OPENER_CONF = 0.45
+    private const val MIN_OPENER_CONF_MUSIC = 0.50
+    private const val MIN_CONF_QUIET_OPENER = 0.62
+    private const val MIN_CONF_QUIET_NAME = 0.72
+    private const val MIN_CONF_MUSIC_OPENER = 0.72
+    private const val MIN_CONF_MUSIC_NAME = 0.82
+    private const val MIN_CONF_WITH_TRAILING_UNK = 0.78
 }

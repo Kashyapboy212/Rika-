@@ -20,8 +20,9 @@ class ListenWindow(private val limitMs: () -> Long, private val clock: () -> Lon
     private var failures = 0
 
     /** Ready to hear: a [fresh] interval after a command, else the one still running. */
-    fun ready(fresh: Boolean) {
-        val limit = limitMs()
+    fun ready(fresh: Boolean, overrideLimitMs: Long? = null) {
+        val configured = limitMs()
+        val limit = if (configured > 0 && overrideLimitMs != null) minOf(configured, overrideLimitMs) else configured
         if (fresh || spoke || deadline == 0L) deadline = if (limit > 0) clock() + limit else 0L
         spoke = false
     }
@@ -46,6 +47,12 @@ class ListenWindow(private val limitMs: () -> Long, private val clock: () -> Lon
         else -> Next.Rearm(REARM_MS)
     }
 
+    /** Background conversation was heard and ignored: never extend the remaining window. */
+    fun ignoredSpeech(): Next {
+        spoke = false
+        return if (limitMs() > 0 && clock() >= deadline) Next.Expire else Next.Rearm(REARM_MS)
+    }
+
     /** The engine failed (microphone taken, busy). */
     fun failed(): Next {
         failures++
@@ -60,7 +67,8 @@ class ListenWindow(private val limitMs: () -> Long, private val clock: () -> Lon
         const val MAX_FAILURES = 4
 
         /** The choices offered in Settings, in seconds; 0 means never. */
-        val CHOICES = listOf(15, 20, 30, 60, 0)
-        const val DEFAULT_SECONDS = 20
+        val CHOICES = listOf(8, 12, 15, 20, 30, 0)
+        const val DEFAULT_SECONDS = 8
+        const val FOLLOW_UP_SECONDS = 5
     }
 }

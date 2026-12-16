@@ -5,26 +5,36 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.shilex.android.Branding
+import app.shilex.android.R
 import app.shilex.android.assistant.AssistantViewModel
 import app.shilex.android.data.Settings as AppSettings
 import app.shilex.android.memory.MemoryStore
@@ -32,19 +42,52 @@ import app.shilex.android.notify.NotificationWatch
 import app.shilex.android.orb.FloatingOrb
 import app.shilex.android.wake.WakePhrase
 import app.shilex.android.wake.WakeWordModel
+import kotlinx.coroutines.delay
 
 @Composable
-fun SettingsScreen(assistant: AssistantViewModel) {
+fun SettingsScreen(
+    assistant: AssistantViewModel,
+    onOpenPermissionManager: (autoScanned: Boolean) -> Unit,
+) {
     val context = LocalContext.current
     val wakeOn by assistant.wakeWord.collectAsStateWithLifecycle()
     var localOn by remember { mutableStateOf(assistant.localCommands) }
     var networkOn by remember { mutableStateOf(assistant.networkSpeech) }
     var engine by remember { mutableStateOf(assistant.speechEngine) }
     var batteryExempt by remember { mutableStateOf(assistant.batteryExempt) }
+    var permissionSummary by remember { mutableStateOf(summarizeSmartPermissions(scanSmartPermissions(context, assistant))) }
+    var lastAccessibilityName by rememberSaveable { mutableStateOf(readAccessibilityState(context).name) }
     LifecycleResumeEffect(Unit) {
         batteryExempt = assistant.batteryExempt
         engine = assistant.speechEngine
+        val scanned = scanSmartPermissions(context, assistant)
+        permissionSummary = summarizeSmartPermissions(scanned)
+        val currentAccessibility = readAccessibilityState(context).name
+        if (lastAccessibilityName != AccessibilityState.Active.name && currentAccessibility == AccessibilityState.Active.name) {
+            lastAccessibilityName = currentAccessibility
+            onOpenPermissionManager(true)
+        } else {
+            lastAccessibilityName = currentAccessibility
+        }
         onPauseOrDispose { }
+    }
+    LaunchedEffect(lastAccessibilityName) {
+        if (lastAccessibilityName == AccessibilityState.Connecting.name) {
+            repeat(4) {
+                delay(500L)
+                val updated = readAccessibilityState(context)
+                permissionSummary = summarizeSmartPermissions(scanSmartPermissions(context, assistant))
+                if (updated == AccessibilityState.Active) {
+                    lastAccessibilityName = updated.name
+                    onOpenPermissionManager(true)
+                    return@LaunchedEffect
+                }
+                if (updated != AccessibilityState.Connecting) {
+                    lastAccessibilityName = updated.name
+                    return@LaunchedEffect
+                }
+            }
+        }
     }
     val open = { action: String -> context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 
@@ -187,9 +230,47 @@ fun SettingsScreen(assistant: AssistantViewModel) {
         }
 
         Section("Permissions") {
+            val managerTitle = stringResource(R.string.spm_settings_title)
+            val managerStatus = when {
+                permissionSummary.allRequiredGranted -> PermissionStatus.Granted
+                permissionSummary.missing > 0 -> PermissionStatus.Missing
+                else -> PermissionStatus.OptionalOrSetup
+            }
+            val managerDetail = when {
+                permissionSummary.allGranted -> stringResource(R.string.spm_settings_summary_all, permissionSummary.total)
+                permissionSummary.allRequiredGranted -> stringResource(R.string.spm_settings_summary_ready, permissionSummary.optionalOrSetup)
+                else -> stringResource(
+                    R.string.spm_settings_summary,
+                    permissionSummary.granted,
+                    permissionSummary.missing,
+                    permissionSummary.optionalOrSetup,
+                )
+            }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PermissionStatusDot(managerStatus, managerTitle, size = 10.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(managerTitle, style = MaterialTheme.typography.titleMedium)
+                    Text(managerDetail, style = MaterialTheme.typography.bodySmall, color = Muted, modifier = Modifier.padding(top = 2.dp))
+                }
+                Spacer(Modifier.width(8.dp))
+                TextButton(
+                    onClick = { onOpenPermissionManager(false) },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("open_smart_permission_manager_button"),
+                ) {
+                    Text(stringResource(R.string.onboarding_open))
+                }
+            }
             ControlCard(Modifier.padding(vertical = 8.dp), showWhenOn = true)
             InfoRow("Background running", if (batteryExempt) "Allowed. The phone won't stop the wake word." else "The phone may stop the wake word to save battery. Allow ${Branding.ASSISTANT_NAME} under Battery → Unrestricted.") {
-                TextButton(onClick = { open(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS) }) { Text("Open") }
+                TextButton(onClick = { openManagedPermissionSettings(context, ManagedPermissionId.BatteryOptimization) }) { Text("Open") }
             }
         }
 

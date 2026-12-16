@@ -51,6 +51,7 @@ class LocalTurn private constructor(private val context: Context) {
     private var kind: String? = null
     private var freshNext = true
     private var typedTurn = false
+    private var startedFromWake = false
     private var endAfterReply = false
     private var followUp = false // false until the first request after "Rika" was heard
     private var wifiFor: String? = null // a request waiting for the answer to "Shall I turn on Wi-Fi?"
@@ -85,6 +86,7 @@ class LocalTurn private constructor(private val context: Context) {
         if (active) return true
         val kind = recogniser() ?: return false.also { Diag.i("local: no allowed speech recogniser, using Gemini") }
         this.kind = kind
+        startedFromWake = fromWake
         followUp = false
         personal.newSession()
         active = true
@@ -92,25 +94,92 @@ class LocalTurn private constructor(private val context: Context) {
         endAfterReply = false
         freshNext = true
         mediaUntrusted = false
-        _phase.value = LocalPhase.Listening
+        VoiceService.pauseWakeImmediately()
         voice.stopPreview()
-        VoiceService.start(context) // stops the wake listener so the recogniser gets the mic
         musicPause.pause()
         warmUpVoice()
         if (fromWake) {
+            _phase.value = LocalPhase.Speaking
+            VoiceService.start(context)
             musicPause.awaitQuiet(QUIET_WAIT_MS) { quiet ->
                 if (!active) return@awaitQuiet
                 // Media that won't stop (YouTube's home preview) could speak into the command:
                 // then only on-phone commands count and nothing goes to Gemini.
                 mediaUntrusted = !quiet
                 if (!quiet) Diag.w("local: media still playing, phone commands only this turn")
-                VoiceService.listeningTone()
-                scheduleListen(kind, TONE_MS)
+                speakConfirmationThenListen(kind)
             }
         } else {
+            _phase.value = LocalPhase.Listening
+            VoiceService.start(context) // stops the wake listener so the recogniser gets the mic
             scheduleListen(kind, MIC_HANDOVER_MS)
         }
         return true
+    }
+
+    /**
+     * Speaks a natural confirmation in RIKA's configured voice after wake detection when falling
+     * straight back to a wake-triggered Gemini Live session, then invokes [onConfirmed].
+     */
+    fun confirmBeforeCloud(onConfirmed: () -> Unit) {
+        if (active || VoiceSession.get(context).active) return
+        cancelPendingListen()
+        main.removeCallbacks(expire)
+        startedFromWake = true
+        followUp = false
+        active = true
+        typedTurn = false
+        endAfterReply = false
+        freshNext = true
+        mediaUntrusted = false
+        VoiceService.pauseWakeImmediately()
+        voice.stopPreview()
+        musicPause.pause()
+        warmUpVoice()
+        _phase.value = LocalPhase.Speaking
+        VoiceService.start(context)
+        musicPause.awaitQuiet(QUIET_WAIT_MS) { quiet ->
+            if (!active) return@awaitQuiet
+            if (!quiet) Diag.w("local: media still playing during cloud wake confirmation")
+            afterSpeech = {
+                afterSpeech = {}
+                if (active) {
+                    onConfirmed()
+                    active = false
+                    _phase.value = LocalPhase.Idle
+                    VoiceService.stop(context)
+                }
+            }
+            if (!voice.reply(CONFIRMATION_PHRASE)) {
+                afterSpeech = {}
+                VoiceService.listeningTone()
+                onConfirmed()
+                active = false
+                _phase.value = LocalPhase.Idle
+                VoiceService.stop(context)
+            }
+        }
+    }
+
+    private fun speakConfirmationThenListen(kind: String) {
+        cancelPendingListen()
+        main.removeCallbacks(expire)
+        listener.close()
+        afterSpeech = {
+            afterSpeech = {}
+            if (active) {
+                _phase.value = LocalPhase.Listening
+                scheduleListen(kind, 0L)
+            }
+        }
+        _phase.value = LocalPhase.Speaking
+        VoiceService.start(context)
+        if (!voice.reply(CONFIRMATION_PHRASE)) {
+            afterSpeech = {}
+            _phase.value = LocalPhase.Listening
+            VoiceService.listeningTone()
+            scheduleListen(kind, TONE_MS)
+        }
     }
 
     /**
@@ -172,6 +241,7 @@ class LocalTurn private constructor(private val context: Context) {
     fun stop(reason: String = "stop") {
         if (!active && !speaking) return
         Diag.i("local: stopping turn ($reason)")
+        afterSpeech = {}
         endAfterReply = true
         cancelPendingListen()
         NoisyGuard.release(context)
@@ -242,7 +312,8 @@ class LocalTurn private constructor(private val context: Context) {
 
     private inner class Events : CommandListener.Events {
         override fun ready() {
-            window.ready(freshNext)
+            val overrideLimitMs = if (followUp) FOLLOW_UP_MS else null
+            window.ready(freshNext, overrideLimitMs)
             freshNext = false
             main.removeCallbacks(expire)
             window.remainingMs()?.let { main.postDelayed(expire, it) }
@@ -274,7 +345,11 @@ class LocalTurn private constructor(private val context: Context) {
     }
 
     private fun handle(texts: List<String>) {
-        ControlService.instance?.overlay?.showListening(false)
+        if (texts.none { it.trim().length >= 2 }) {
+            Diag.i("local: ignoring empty or 1-char noise fragment")
+            _phase.value = LocalPhase.Listening
+            return next(window.ignoredSpeech())
+        }
         // Only "Rika" again (said twice, or the wake fired early): just listen once more.
         if (texts.isNotEmpty() && WakePhrase.onlyThePhrase(texts.first())) {
             Diag.i("local: heard only the wake phrase, listening again")
@@ -312,11 +387,11 @@ class LocalTurn private constructor(private val context: Context) {
             return
         }
         // A follow-up that isn't a phone command may be someone else talking or a TV: it is ignored,
-        // never sent to Gemini, unless the user addresses RIKA AI ("Rika, what's the weather?").
+        // never sent to Gemini and never extends the follow-up timer, unless the user addresses RIKA.
         if (command == null && !firstUtterance && texts.none(WakePhrase::addressed)) {
             Diag.i("local: follow-up wasn't a phone command, ignored")
             _phase.value = LocalPhase.Listening
-            return next(window.nothingHeard()) // quietly, no tone: it may not have been the user
+            return next(window.ignoredSpeech()) // quietly, no tone, and preserve the countdown
         }
         if (command == null && mediaUntrusted) {
             Diag.i("local: no local match while media played, not sending to Gemini")
@@ -400,6 +475,11 @@ class LocalTurn private constructor(private val context: Context) {
     }
 
     private fun handOff(text: String?) {
+        // No Gemini key saved: never start a dead cloud session or stream mic audio.
+        if (app.shilex.android.data.KeyVault(context).read(app.shilex.android.data.KeyVault.GEMINI_KEY) == null) {
+            Diag.i("local: no Gemini key configured, staying local")
+            return reply(LocalResult("Add a Gemini key in Settings for questions like that."))
+        }
         // No internet: say so now (instead of silence while Gemini retries) and offer to turn on Wi-Fi.
         if (!Network.online(context)) {
             Diag.i("local: offline, Gemini not tried")
@@ -412,11 +492,12 @@ class LocalTurn private constructor(private val context: Context) {
         cancelPendingListen()
         main.removeCallbacks(expire)
         listener.close()
+        afterSpeech = {}
         active = false
         _phase.value = LocalPhase.Idle
         // Release without dispatching Media Play so paused videos don't briefly cut in before Gemini acquires focus.
         musicPause.release()
-        VoiceSession.get(context).start(firstText = text)
+        VoiceSession.get(context).start(firstText = text, fromWake = startedFromWake && !typedTurn)
     }
 
     private fun habits(): Habits? = if (settings.learning) Habits.get(context) else null
@@ -427,8 +508,9 @@ class LocalTurn private constructor(private val context: Context) {
         cancelPendingListen()
         main.removeCallbacks(expire)
         listener.close()
-        ControlService.instance?.overlay?.showListening(false)
+        afterSpeech = {}
         active = false
+        startedFromWake = false
         _phase.value = LocalPhase.Idle
         musicPause.resume()
         VoiceService.stop(context) // back to the wake listener
@@ -459,10 +541,12 @@ class LocalTurn private constructor(private val context: Context) {
     }
 
     companion object {
-        private const val MIC_HANDOVER_MS = 300L
+        const val CONFIRMATION_PHRASE = "Yes, I'm listening."
+        private const val MIC_HANDOVER_MS = 350L
         private const val QUIET_WAIT_MS = 1_500L // focus loss, then our own Pause, then the fade-out
         private const val TONE_MS = 250L
         private const val SETTLE_MS = 700L // the screen changes after a tap before listening again
+        private const val FOLLOW_UP_MS = ListenWindow.FOLLOW_UP_SECONDS * 1_000L
         /** Commands after which listening closes (back to "Rika", or off). */
         private val ENDS = setOf(LocalCommand.Stop, LocalCommand.StopListening, LocalCommand.TurnOff, LocalCommand.HandsFreeOff)
         private const val VOICE_IDLE_MS = 5 * 60_000L // keeps the speech model and voice loaded

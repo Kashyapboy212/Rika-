@@ -59,43 +59,6 @@ class ControlOverlay(private val service: AccessibilityService) {
         main.postDelayed(hideStrip, STRIP_MS)
     }
 
-    private var listening: View? = null
-
-    /**
-     * The hands-free listening indicator: a bright pill at the top while JARVIS hears a command.
-     * Touches pass through it; it is not part of any numbered target list.
-     */
-    fun showListening(on: Boolean, text: String = "Listening… say a command") = main.post {
-        remove(listening)
-        listening = null
-        if (!on) return@post
-        listening = TextView(service).apply {
-            this.text = "\uD83C\uDFA4  $text"
-            textSize = 18f
-            setTextColor(Color.BLACK)
-            setPadding(PAD, PAD / 2, PAD, PAD / 2)
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(255, 214, 0))
-                cornerRadius = 60f
-                setStroke(4, Color.BLACK)
-            }
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }.also { pill ->
-            val params = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
-                PixelFormat.TRANSLUCENT,
-            ).apply {
-                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                y = 120
-            }
-            runCatching { windows.addView(pill, params) }.onFailure { Diag.w("control: listening pill failed") }
-        }
-    }
-
     private val oneCard = Mutex()
     @Volatile private var pending: CompletableDeferred<Boolean>? = null
 
@@ -201,8 +164,6 @@ class ControlOverlay(private val service: AccessibilityService) {
     fun hideAll() = main.post {
         remove(strip)
         remove(card)
-        remove(listening)
-        listening = null
         strip = null
         card = null
     }
