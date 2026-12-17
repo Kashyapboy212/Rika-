@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -22,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
@@ -31,6 +33,7 @@ fun KeyForm(onSave: suspend (String) -> String?) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var key by remember { mutableStateOf("") }
+    var showKey by remember { mutableStateOf(false) }
     var checking by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
 
@@ -50,8 +53,16 @@ fun KeyForm(onSave: suspend (String) -> String?) {
             onValueChange = { key = it; problem = null },
             label = { Text("Gemini API key") },
             singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
+            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            trailingIcon = {
+                TextButton(
+                    onClick = { showKey = !showKey },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(if (showKey) "Hide" else "Show")
+                }
+            },
             modifier = Modifier.fillMaxWidth(),
         )
         problem?.let {

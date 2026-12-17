@@ -19,6 +19,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import app.shilex.android.agent.AgentOrchestrator
 import app.shilex.android.control.ControlSession
 import app.shilex.android.control.LockScreen
 import kotlinx.coroutines.CoroutineScope
@@ -57,6 +58,7 @@ class VoiceService : Service() {
     private lateinit var wake: WakeListener
     private var speechWakeLock: PowerManager.WakeLock? = null
     private var foreground = false
+    private var foregroundType = 0
     private val startWake: Runnable = object : Runnable {
         override fun run() {
             // Checked again: keep the wake mic closed throughout active speech and its trailing drain.
@@ -76,6 +78,7 @@ class VoiceService : Service() {
         super.onCreate()
         wake = WakeListener(this, ::onWake)
         instance = this
+        _serviceRunning.value = true
         watchState()
     }
 
@@ -84,6 +87,13 @@ class VoiceService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                app.shilex.android.control.ControlService.instance?.overlay?.apply {
+                    stopped = true
+                    cancelPending()
+                    hideAll()
+                }
+                app.shilex.android.task.TaskTracker.stop("Stopped from notification")
+                app.shilex.android.screen.LiveScreenAssistant.get(this).stop("notification Stop")
                 LocalTurn.get(this).stop("notification Stop")
                 VoiceSession.get(this).stop("notification Stop")
             }
@@ -94,6 +104,13 @@ class VoiceService : Service() {
                 }
                 Diag.i("wake: turned off from the notification")
             }
+            ACTION_MEDIA_PROJECTION_READY -> {
+                mediaProjectionActive = true
+                update()
+                val cb = pendingProjectionReady
+                pendingProjectionReady = null
+                cb?.invoke(true)
+            }
         }
         update()
         return START_NOT_STICKY
@@ -103,6 +120,8 @@ class VoiceService : Service() {
         main.removeCallbacks(startWake)
         setSpeechWakeLock(false)
         _wakeState.value = WakeState.Off
+        _serviceRunning.value = false
+        userBackgroundHold = false
         wake.stop()
         scope.cancel()
         if (instance === this) instance = null
@@ -132,7 +151,19 @@ class VoiceService : Service() {
             }
             return
         }
+        if (mediaProjectionActive) {
+            wake.stop()
+            show(screenAssistNotification())
+            return
+        }
+        if (userBackgroundHold) {
+            wake.stop()
+            show(standbyNotification())
+            return
+        }
         wake.stop()
+        foreground = false
+        foregroundType = 0
         stopSelf()
     }
 
@@ -224,11 +255,34 @@ class VoiceService : Service() {
         it == AudioManager.MODE_IN_CALL || it == AudioManager.MODE_IN_COMMUNICATION || it == AudioManager.MODE_RINGTONE
     }
 
+    private fun desiredForegroundServiceType(): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return 0
+        var type = 0
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && micAllowed(this) &&
+            (VoiceSession.get(this).active || LocalTurn.get(this).active || wakeWordWanted(this) || isAnySpeaking(this))
+        ) {
+            type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        }
+        if (mediaProjectionActive) {
+            type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        }
+        // Fallback for pure microphone service on API 30+ if mic is allowed.
+        if (type == 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && micAllowed(this)) {
+            type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        }
+        return type
+    }
+
     private fun show(notification: Notification) {
-        if (!foreground) {
-            val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
-            foreground = true
+        val type = desiredForegroundServiceType()
+        if (!foreground || foregroundType != type) {
+            runCatching {
+                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+                foreground = true
+                foregroundType = type
+            }.onFailure {
+                Diag.w("service: startForeground failed (${it.javaClass.simpleName})")
+            }
         } else {
             getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification)
         }
@@ -236,13 +290,25 @@ class VoiceService : Service() {
 
     private fun sessionNotification() = builder(CHANNEL)
         .setContentTitle("${Branding.ASSISTANT_NAME} is listening")
-        .setContentText("Talk any time. It stops after 3 quiet minutes.")
+        .setContentText(if (mediaProjectionActive) "Voice and screen understanding active. Tap Stop to end." else "Talk any time. It stops after 3 quiet minutes.")
         .addAction(0, "Stop", action(ACTION_STOP, 1))
         .build()
 
     private fun speakingNotification() = builder(CHANNEL)
         .setContentTitle("${Branding.ASSISTANT_NAME} is speaking")
         .setContentText("Continuing reply in the background. Tap Stop to silence.")
+        .addAction(0, "Stop", action(ACTION_STOP, 1))
+        .build()
+
+    private fun screenAssistNotification() = builder(CHANNEL)
+        .setContentTitle("${Branding.ASSISTANT_NAME} Screen Assistant active")
+        .setContentText("Screen understanding is ready. Tap Stop to end screen capture.")
+        .addAction(0, "Stop", action(ACTION_STOP, 1))
+        .build()
+
+    private fun standbyNotification() = builder(STANDBY_CHANNEL)
+        .setContentTitle("${Branding.ASSISTANT_NAME} Background Agent ready")
+        .setContentText("Keeping voice, task state, and phone tools ready in the background.")
         .addAction(0, "Stop", action(ACTION_STOP, 1))
         .build()
 
@@ -293,12 +359,17 @@ class VoiceService : Service() {
         private val _wakeState = MutableStateFlow(WakeState.Off)
         /** What the wake listener is really doing now (not the setting): for truthful screens. */
         val wakeState: StateFlow<WakeState> = _wakeState.asStateFlow()
+
+        private val _serviceRunning = MutableStateFlow(false)
+        val serviceRunning: StateFlow<Boolean> = _serviceRunning.asStateFlow()
+
         private const val MIC_BACK_NOTE_MS = 5_000L
         private const val CHANNEL = "listening"
         private const val STANDBY_CHANNEL = "wake_standby"
         private const val NOTIFICATION_ID = 1
         private const val ACTION_STOP = "app.shilex.android.STOP"
         private const val ACTION_WAKE_OFF = "app.shilex.android.WAKE_OFF"
+        private const val ACTION_MEDIA_PROJECTION_READY = "app.shilex.android.MEDIA_PROJECTION_READY"
         private const val MIC_HANDOVER_MS = 400L
         private const val SPEECH_WAIT_MS = 500L
         private const val SPEECH_WAKE_LOCK_TAG = "app.shilex.android:speech_playback"
@@ -306,6 +377,9 @@ class VoiceService : Service() {
         private val mainHandler = Handler(Looper.getMainLooper())
 
         @Volatile private var instance: VoiceService? = null
+        @Volatile private var mediaProjectionActive = false
+        @Volatile private var userBackgroundHold = false
+        @Volatile private var pendingProjectionReady: ((Boolean) -> Unit)? = null
 
         fun isAnySpeaking(context: Context): Boolean =
             SelfVoice.isSpeakingNow() || VoiceSession.get(context).speaking || LocalTurn.get(context).speaking
@@ -334,6 +408,41 @@ class VoiceService : Service() {
                 ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
         /**
+         * Promotes (or starts) VoiceService with FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION after user
+         * consent, invoking [onReady] on the main thread once startForeground has completed.
+         */
+        fun startForMediaProjection(context: Context, onReady: (Boolean) -> Unit) {
+            val app = context.applicationContext
+            mainHandler.post {
+                mediaProjectionActive = true
+                val running = instance
+                if (running != null) {
+                    running.update()
+                    onReady(running.foreground)
+                } else {
+                    pendingProjectionReady = onReady
+                    val started = runCatching {
+                        ContextCompat.startForegroundService(
+                            app,
+                            Intent(app, VoiceService::class.java).setAction(ACTION_MEDIA_PROJECTION_READY),
+                        )
+                    }.isSuccess
+                    if (!started) {
+                        mediaProjectionActive = false
+                        pendingProjectionReady = null
+                        onReady(false)
+                    }
+                }
+            }
+        }
+
+        fun onMediaProjectionStopped(context: Context) {
+            mediaProjectionActive = false
+            pendingProjectionReady = null
+            mainHandler.post { instance?.update() }
+        }
+
+        /**
          * Starts the service, or updates it if it's already running. A fresh start must
          * happen while the app is on screen (Android blocks starting a mic service from the
          * background); a running service can switch modes at any time.
@@ -352,9 +461,9 @@ class VoiceService : Service() {
             }
             if (micAllowed(context)) micNoticeGiven = false
             // Android 14+ requires RECORD_AUDIO to launch a fresh microphone-typed foreground service.
-            if (!micAllowed(context)) return
+            if (!micAllowed(context) && !mediaProjectionActive) return
             // Nothing to run; starting would oblige a notification Android then crashes without.
-            if (!VoiceSession.get(context).active && !LocalTurn.get(context).active && !isAnySpeaking(context) && !wakeWordWanted(context)) return
+            if (!VoiceSession.get(context).active && !LocalTurn.get(context).active && !isAnySpeaking(context) && !wakeWordWanted(context) && !mediaProjectionActive) return
             runCatching { ContextCompat.startForegroundService(context, Intent(context, VoiceService::class.java)) }
                 .onFailure { Diag.w("service: could not start (${it.javaClass.simpleName})") }
         }
@@ -399,6 +508,38 @@ class VoiceService : Service() {
                     it.pauseWakeNow()
                 } else {
                     mainHandler.post { it.pauseWakeNow() }
+                }
+            }
+        }
+
+        /** Explicit user control from Settings -> Background Service Settings. */
+        fun userStart(context: Context) {
+            userBackgroundHold = true
+            val running = instance
+            if (running != null) {
+                mainHandler.post { running.update() }
+            } else if (micAllowed(context) || mediaProjectionActive) {
+                runCatching { ContextCompat.startForegroundService(context, Intent(context, VoiceService::class.java)) }
+                    .onFailure {
+                        userBackgroundHold = false
+                        Diag.w("service: userStart failed (${it.javaClass.simpleName})")
+                    }
+            } else {
+                userBackgroundHold = false
+            }
+        }
+
+        fun userStop(context: Context) {
+            userBackgroundHold = false
+            mediaProjectionActive = false
+            val app = context.applicationContext
+            AgentOrchestrator.get(app).stopAll("Background service stopped")
+            LocalTurn.get(app).stop("Background service stopped")
+            VoiceSession.get(app).stop("Background service stopped")
+            instance?.let { srv ->
+                mainHandler.post {
+                    srv.wake.stop()
+                    srv.stopSelf()
                 }
             }
         }

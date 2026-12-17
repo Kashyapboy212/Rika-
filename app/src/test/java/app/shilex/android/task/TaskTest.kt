@@ -134,4 +134,48 @@ class TaskTest {
         assertTrue(bare.contains("Ask how many tickets") && bare.contains("keep today"))
         listOf(full, bare).forEach { assertTrue(it.contains("Stop at the payment step") && it.contains("Never say booked")) }
     }
+
+    @Test
+    fun emergencyStopClosesRunningStepsAndBlocksStaleToolResults() {
+        TaskTracker.heard()
+        TaskTracker.step("screen_analyze", "Understand screen")
+        assertEquals(TaskState.AnalyzingScreen, TaskTracker.current.value!!.state)
+
+        TaskTracker.verifying("Checking button result")
+        assertEquals(TaskState.Verifying, TaskTracker.current.value!!.state)
+
+        TaskTracker.stop("Emergency stop tapped")
+        val stopped = TaskTracker.current.value!!
+        assertEquals(TaskState.Stopped, stopped.state)
+        assertEquals("Emergency stop tapped", stopped.detail)
+        assertEquals(false, stopped.steps.first().done)
+
+        // Late tool completion from the cancelled job must not revive a stopped task.
+        TaskTracker.result("screen_analyze", "done", "Late update")
+        assertEquals(TaskState.Stopped, TaskTracker.current.value!!.state)
+
+        // A fresh request starts cleanly afterward.
+        TaskTracker.heard()
+        TaskTracker.step("open_app", "Open Calendar")
+        assertEquals(TaskState.Executing, TaskTracker.current.value!!.state)
+    }
+
+    @Test
+    fun screenAnalysisTaintsTurnTrustForHighRiskActions() {
+        val trust = TurnTrust()
+        assertFalse(trust.outsideText)
+        assertTrue(trust.mayLearn)
+
+        trust.after("screen_analyze")
+        assertTrue(trust.outsideText)
+        assertFalse(trust.mayLearn)
+        assertEquals(TurnTrust.Verdict.AskUser, trust.verdict(Capabilities.of("whatsapp_send")!!))
+        assertEquals(TurnTrust.Verdict.AskUser, trust.verdict(Capabilities.of("remember")!!))
+        assertEquals(TurnTrust.Verdict.Allow, trust.verdict(Capabilities.of("screen_ask")!!))
+
+        trust.userSpoke()
+        assertFalse(trust.outsideText)
+        trust.after("screen_ask")
+        assertTrue(trust.outsideText)
+    }
 }

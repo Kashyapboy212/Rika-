@@ -16,10 +16,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 private val Dark = darkColorScheme(
-    primary = Color(0xFF4CD3EE),
-    onPrimary = Color(0xFF00222B),
-    primaryContainer = Color(0xFF0D3440),
-    onPrimaryContainer = Color(0xFFB8EEFA),
+    primary = Color(0xFFB5A4FF),
+    onPrimary = Color(0xFF21106B),
+    primaryContainer = Color(0xFF392890),
+    onPrimaryContainer = Color(0xFFEDE8FF),
     secondary = Color(0xFF9DB0C8),
     tertiary = Color(0xFFFFB454),
     background = Color(0xFF0A0E15),
@@ -35,10 +35,10 @@ private val Dark = darkColorScheme(
 )
 
 private val Light = lightColorScheme(
-    primary = Color(0xFF00708A),
+    primary = Color(0xFF6B4EFF),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFD4F3FA),
-    onPrimaryContainer = Color(0xFF00313D),
+    primaryContainer = Color(0xFFEDE8FF),
+    onPrimaryContainer = Color(0xFF21106B),
     secondary = Color(0xFF52627A),
     tertiary = Color(0xFFA35F00),
     background = Color(0xFFF5F7FA),

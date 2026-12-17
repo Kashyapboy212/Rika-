@@ -278,6 +278,7 @@ class ToolRunner(
         pending = null
         cancelled.clear()
         trust.userSpoke()
+        ScreenTools.resetSessionState()
     }
 
     override fun openApp(intent: Intent, label: String, done: String, then: (suspend () -> String?)?): JSONObject {

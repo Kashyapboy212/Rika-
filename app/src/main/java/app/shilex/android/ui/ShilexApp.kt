@@ -15,8 +15,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
@@ -56,8 +57,9 @@ private const val SPLASH_DURATION_MS = 1_100L
 
 private enum class Tab(val label: String, val icon: ImageVector) {
     Home("Home", Icons.Filled.Home),
+    Tools("Tools", Icons.Filled.Build),
     Automations("Automations", Icons.Filled.Star),
-    Activity("Activity", Icons.Filled.List),
+    Activity("Activity", Icons.AutoMirrored.Filled.List),
     Settings("Settings", Icons.Filled.Settings),
 }
 
@@ -170,6 +172,7 @@ private fun Content(
         },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
+            val screenAssist by assistant.screenAssistant.collectAsStateWithLifecycle()
             when (Tab.entries[tab]) {
                 Tab.Home -> HomeScreen(
                     state = state,
@@ -178,15 +181,25 @@ private fun Content(
                     task = task,
                     activity = activity,
                     wakeOn = assistant.wakeWordAvailable && wakeWord,
+                    screenAssist = screenAssist,
                     onStart = assistant::start,
                     onStop = assistant::stop,
+                    onStopAllTasks = { assistant.stopAllTasks("Stop Task button") },
                     onInterrupt = assistant::interrupt,
                     onMicDenied = assistant::micUnavailable,
                     onPermissionAnswered = assistant::permissionAnswered,
                     onQuick = assistant::quick,
+                    onStartScreenAssist = { assistant.startScreenAssistant() },
+                    onPauseScreenAssist = assistant::pauseScreenAssistant,
+                    onResumeScreenAssist = assistant::resumeScreenAssistant,
+                    onStopScreenAssist = assistant::stopScreenAssistant,
+                    onAnalyzeScreen = { assistant.analyzeCurrentScreen(speakResult = false) },
+                    onPerformScreenStep = assistant::performSuggestedScreenStep,
+                    onOpenTools = { setTab(Tab.Tools.ordinal) },
                     onSeeActivity = { setTab(Tab.Activity.ordinal) },
                     favourites = remember(activity.size) { assistant.favourites() },
                 )
+                Tab.Tools -> ToolsScreen(assistant)
                 Tab.Automations -> AutomationsScreen()
                 Tab.Activity -> ActivityScreen(
                     activity,

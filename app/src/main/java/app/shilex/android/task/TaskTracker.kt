@@ -6,7 +6,18 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.util.UUID
 
-enum class TaskState { Understanding, Planning, AwaitingConfirmation, Executing, WaitingForYou, Completed, Failed }
+enum class TaskState {
+    Understanding,
+    Planning,
+    AnalyzingScreen,
+    Executing,
+    Verifying,
+    AwaitingConfirmation,
+    WaitingForYou,
+    Completed,
+    Failed,
+    Stopped,
+}
 
 /** [done]: null while it runs, then true or false. */
 data class Step(val label: String, val done: Boolean? = null)
@@ -39,22 +50,35 @@ object TaskTracker {
 
     fun step(tool: String, label: String) = _current.update { task ->
         val cap = Capabilities.of(tool)
+        val initialState = if (tool in ANALYZING_TOOLS) TaskState.AnalyzingScreen else TaskState.Executing
         // One task per request: every tool call after the user spoke adds a step to it.
-        if (task == null || taskTurn != turn) {
+        if (task == null || taskTurn != turn || task.state == TaskState.Stopped) {
             taskTurn = turn
-            Task(UUID.randomUUID().toString(), cap?.title ?: label, cap?.risk ?: Risk.Medium, TaskState.Executing, listOf(Step(label)))
+            Task(UUID.randomUUID().toString(), cap?.title ?: label, cap?.risk ?: Risk.Medium, initialState, listOf(Step(label)))
         } else {
-            task.copy(state = TaskState.Executing, steps = task.steps + Step(label), risk = maxOf(task.risk, cap?.risk ?: Risk.Low))
+            task.copy(state = initialState, steps = task.steps + Step(label), risk = maxOf(task.risk, cap?.risk ?: Risk.Low))
         }
     }
+
+    fun analyzing(detail: String) = _current.update { task ->
+        if (task == null) {
+            Task(UUID.randomUUID().toString(), "Screen understanding", Risk.Low, TaskState.AnalyzingScreen, listOf(Step(detail)), detail = detail)
+        } else {
+            task.copy(state = TaskState.AnalyzingScreen, detail = detail)
+        }
+    }
+
+    fun verifying(detail: String) = _current.update { it?.copy(state = TaskState.Verifying, detail = detail) }
 
     /** The last step's outcome, from the tool's status. */
     fun result(tool: String, status: String, detail: String = "") = _current.update { task ->
         task ?: return@update null
+        if (task.state == TaskState.Stopped) return@update task
         val ok = status in setOf("done", "needs_user_tap")
         val steps = task.steps.dropLast(1) + task.steps.last().copy(done = ok || status == "needs_clarification")
         val userFinishes = Capabilities.of(tool)?.finish == Finish.User
         val state = when {
+            status == "stopped" || status == "stopped_by_user" -> TaskState.Stopped
             status == "needs_clarification" || status == "needs_permission" -> TaskState.Planning
             !ok -> TaskState.Failed
             status == "needs_user_tap" || userFinishes -> TaskState.WaitingForYou
@@ -74,9 +98,18 @@ object TaskTracker {
         it?.copy(state = if (done) TaskState.Completed else TaskState.WaitingForYou, detail = detail)
     }
 
+    /** Emergency stop pressed by the user: immediately marks any active task stopped. */
+    fun stop(reason: String = "Stopped by user") = _current.update { task ->
+        task ?: return@update null
+        val closedSteps = task.steps.map { step -> if (step.done == null) step.copy(done = false) else step }
+        task.copy(state = TaskState.Stopped, steps = closedSteps, detail = reason)
+    }
+
     fun clear() {
         _current.value = null
     }
+
+    private val ANALYZING_TOOLS = setOf("screen_analyze", "screen_ask", "ui_read")
 }
 
 /**

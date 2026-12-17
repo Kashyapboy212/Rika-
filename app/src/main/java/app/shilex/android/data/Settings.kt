@@ -10,8 +10,72 @@ class Settings(context: Context) {
 
     /** The newest live-voice model the key can use ([LiveModels]), unless one was set by hand. */
     var model: String
-        get() = prefs.getString("model", null)?.takeIf { it != DEFAULT_MODEL } ?: LiveModels.current()
-        set(value) = prefs.edit().putString("model", value).apply()
+        get() = prefs.getString("model", null)?.takeIf { it.isNotBlank() && it != DEFAULT_MODEL } ?: LiveModels.current()
+        set(value) = if (value.isBlank()) prefs.edit().remove("model").apply() else prefs.edit().putString("model", value).apply()
+
+    /** The configured Vision AI model for screen understanding & tap-by-sight. Blank = Auto ([LiveModels.currentVision]). */
+    var visionModel: String
+        get() = prefs.getString("vision_model", null)?.takeIf { it.isNotBlank() } ?: LiveModels.currentVision()
+        set(value) = if (value.isBlank()) prefs.edit().remove("vision_model").apply() else prefs.edit().putString("vision_model", value).apply()
+
+    /** Explicit manual override for Live voice model (blank means Auto). */
+    val manualLiveModel: String?
+        get() = prefs.getString("model", null)?.takeIf { it.isNotBlank() && it != DEFAULT_MODEL }
+
+    /** Explicit manual override for Vision model (blank means Auto). */
+    val manualVisionModel: String?
+        get() = prefs.getString("vision_model", null)?.takeIf { it.isNotBlank() }
+
+    /** Optional auto-analyze on screen change while Live Screen Assistant is active. */
+    var liveScreenWatchChanges: Boolean
+        get() = prefs.getBoolean("live_screen_watch_changes", false)
+        set(value) = prefs.edit().putBoolean("live_screen_watch_changes", value).apply()
+
+    /** Minimum wait between diff-checked screen watch captures (battery/API optimization). */
+    var continuousScreenIntervalMs: Long
+        get() = prefs.getLong("screen_watch_interval_ms", 4_000L).coerceIn(2_500L, 15_000L)
+        set(value) = prefs.edit().putLong("screen_watch_interval_ms", value.coerceIn(2_500L, 15_000L)).apply()
+
+    /** Active default AI provider across Screen Understanding, Task Planner, and multi-provider AI actions. */
+    var activeProvider: app.shilex.android.ai.AiProvider
+        get() = app.shilex.android.ai.AiProvider.fromId(prefs.getString("active_provider", null))
+        set(value) = prefs.edit().putString("active_provider", value.id).apply()
+
+    /** Custom OpenAI-compatible API endpoint URL (used when activeProvider == CUSTOM). */
+    var customApiBaseUrl: String
+        get() = prefs.getString("custom_api_base_url", null)?.takeIf { it.isNotBlank() }
+            ?: app.shilex.android.ai.AiProvider.CUSTOM.defaultBaseUrl
+        set(value) = prefs.edit().putString("custom_api_base_url", value.trim().trimEnd('/')).apply()
+
+    fun selectedModelFor(provider: app.shilex.android.ai.AiProvider): String = when (provider) {
+        app.shilex.android.ai.AiProvider.GEMINI -> visionModel
+        app.shilex.android.ai.AiProvider.OPENAI -> prefs.getString("openai_model", null)?.takeIf { it.isNotBlank() }
+            ?: app.shilex.android.ai.AiModelCatalog.defaultModelFor(provider)
+        app.shilex.android.ai.AiProvider.CLAUDE -> prefs.getString("claude_model", null)?.takeIf { it.isNotBlank() }
+            ?: app.shilex.android.ai.AiModelCatalog.defaultModelFor(provider)
+        app.shilex.android.ai.AiProvider.CUSTOM -> prefs.getString("custom_model", null)?.takeIf { it.isNotBlank() }
+            ?: app.shilex.android.ai.AiModelCatalog.defaultModelFor(provider)
+    }
+
+    fun setSelectedModelFor(provider: app.shilex.android.ai.AiProvider, modelId: String) {
+        when (provider) {
+            app.shilex.android.ai.AiProvider.GEMINI -> visionModel = modelId
+            app.shilex.android.ai.AiProvider.OPENAI -> prefs.edit().putString("openai_model", modelId.trim()).apply()
+            app.shilex.android.ai.AiProvider.CLAUDE -> prefs.edit().putString("claude_model", modelId.trim()).apply()
+            app.shilex.android.ai.AiProvider.CUSTOM -> prefs.edit().putString("custom_model", modelId.trim()).apply()
+        }
+    }
+
+    fun discoveredModelsFor(provider: app.shilex.android.ai.AiProvider): List<String> =
+        prefs.getString("discovered_models_${provider.id}", null)
+            ?.split(',')
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            .orEmpty()
+
+    fun saveDiscoveredModelsFor(provider: app.shilex.android.ai.AiProvider, models: List<String>) {
+        prefs.edit().putString("discovered_models_${provider.id}", models.distinct().joinToString(",")).apply()
+    }
 
     var voice: String
         get() = prefs.getString("voice", voiceProfile.geminiVoice) ?: voiceProfile.geminiVoice
@@ -196,5 +260,6 @@ class Settings(context: Context) {
 
     companion object {
         const val DEFAULT_MODEL = "gemini-3.1-flash-live-preview"
+        const val DEFAULT_VISION_MODEL = "gemini-2.5-flash"
     }
 }

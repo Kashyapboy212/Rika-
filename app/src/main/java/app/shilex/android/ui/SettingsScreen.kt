@@ -40,8 +40,6 @@ import app.shilex.android.data.Settings as AppSettings
 import app.shilex.android.memory.MemoryStore
 import app.shilex.android.notify.NotificationWatch
 import app.shilex.android.orb.FloatingOrb
-import app.shilex.android.wake.WakePhrase
-import app.shilex.android.wake.WakeWordModel
 import kotlinx.coroutines.delay
 
 @Composable
@@ -97,24 +95,7 @@ fun SettingsScreen(
     ) {
         Text("Settings", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 12.dp))
 
-        Section("Gemini") {
-            val state by assistant.state.collectAsStateWithLifecycle()
-            if (state.hasKey) {
-                InfoRow("API key", "Your own key, encrypted with Android Keystore on this phone. Used only for requests the phone can't handle. Gemini usage counts against your key's limits.") {
-                    TextButton(onClick = {
-                        assistant.forgetKey()
-                        assistant.addingKey = true
-                    }) { Text("Replace") }
-                }
-            } else {
-                InfoRow("API key", "Not added. Hands-free, voice navigation and phone commands work without it; questions and messages need your own Gemini key.") {
-                    TextButton(onClick = { assistant.addingKey = true }) { Text("Add") }
-                }
-            }
-            InfoRow("Default assistant", "Long-press Home or swipe from a corner to talk.") {
-                TextButton(onClick = { open(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS) }) { Text("Open") }
-            }
-        }
+        AiModelManagerSettings(assistant)
 
         VoiceSection(assistant)
 

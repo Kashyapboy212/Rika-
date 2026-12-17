@@ -41,7 +41,27 @@ class LiveModelsTest {
     @Test
     fun badReplyGivesNothing() {
         assertEquals(emptyList<String>(), LiveModels.rank("not json"))
+        assertEquals(emptyList<String>(), LiveModels.rankVision("not json"))
         assertEquals(3008, LiveModels.version("gemini-3.8-live"))
         assertEquals(4000, LiveModels.version("gemini-4-live"))
+    }
+
+    @Test
+    fun visionModelRankingPrefersFastestNewestFlashAndSkipsAudioTts() {
+        val json = list(
+            model("gemini-2.5-pro", "generateContent"),
+            model("gemini-2.0-flash", "generateContent"),
+            model("gemini-2.5-flash", "generateContent"),
+            model("gemini-2.5-flash-lite", "generateContent"),
+            model("gemini-2.5-flash-preview", "generateContent"),
+            model("gemini-2.5-flash-preview-tts", "generateContent"),
+            model("gemini-2.5-flash-image", "generateContent"),
+            model("gemini-3.1-flash-live-preview", "bidiGenerateContent"),
+            model("gemini-embedding-001", "embedContent"),
+        )
+        assertEquals(
+            listOf("gemini-2.5-flash", "gemini-2.5-flash-preview", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-2.5-pro"),
+            LiveModels.rankVision(json),
+        )
     }
 }

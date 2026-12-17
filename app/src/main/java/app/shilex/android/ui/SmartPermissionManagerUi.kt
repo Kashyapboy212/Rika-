@@ -1,5 +1,6 @@
 package app.shilex.android.ui
 
+import android.app.Activity
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -61,10 +62,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.shilex.android.Branding
 import app.shilex.android.R
 import app.shilex.android.assistant.AssistantViewModel
 import app.shilex.android.assistant.VoiceService
+import app.shilex.android.screen.ScreenCaptureManager
 import app.shilex.android.wake.WakePhrase
 import kotlinx.coroutines.delay
 
@@ -237,6 +240,26 @@ fun SmartPermissionManagerPanel(
         }
     }
 
+    val captureState by ScreenCaptureManager.state.collectAsStateWithLifecycle()
+    LaunchedEffect(captureState) {
+        applyScan(fromSettingsReturn = false)
+    }
+
+    val mediaProjectionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        pendingName = null
+        if (res.resultCode == Activity.RESULT_OK && res.data != null) {
+            ScreenCaptureManager.onConsentResult(context, res.resultCode, res.data)
+            setDenial(ManagedPermissionId.ScreenCapture, null)
+            feedbackGrantedName = ManagedPermissionId.ScreenCapture.name
+            preferredName = null
+        } else {
+            ScreenCaptureManager.onConsentCancelled()
+            setDenial(ManagedPermissionId.ScreenCapture, DenialReason.SettingsUnchanged)
+            preferredName = ManagedPermissionId.ScreenCapture.name
+        }
+        applyScan(fromSettingsReturn = false)
+    }
+
     val runtimeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val id = pendingName?.toPermissionIdOrNull()
         pendingName = null
@@ -269,6 +292,18 @@ fun SmartPermissionManagerPanel(
         feedbackGrantedName = null
         preferredName = item.id.name
         skippedNames = skippedNames - item.id.name
+
+        if (item.id == ManagedPermissionId.ScreenCapture) {
+            val consentIntent = ScreenCaptureManager.createConsentIntent(context)
+            if (consentIntent != null) {
+                pendingName = item.id.name
+                ScreenCaptureManager.markRequesting()
+                mediaProjectionLauncher.launch(consentIntent)
+            } else {
+                setDenial(item.id, DenialReason.Unavailable)
+            }
+            return
+        }
 
         if (item.id == ManagedPermissionId.BackgroundService) {
             when {

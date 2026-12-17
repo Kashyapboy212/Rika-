@@ -18,6 +18,7 @@ class SmartPermissionManagerTest {
         wakeWordAvailable = true,
         wakeWordEnabled = true,
         batteryUnrestricted = true,
+        screenCaptureActive = true,
         contactsGranted = true,
         calendarGranted = true,
         overlayAllowed = true,
@@ -30,8 +31,8 @@ class SmartPermissionManagerTest {
         val items = evaluateSmartPermissions(baseSignals(sdkInt = 34))
         val summary = summarizeSmartPermissions(items)
 
-        assertEquals(9, summary.total)
-        assertEquals(9, summary.granted)
+        assertEquals(10, summary.total)
+        assertEquals(10, summary.granted)
         assertEquals(0, summary.missing)
         assertEquals(0, summary.optionalOrSetup)
         assertTrue(summary.allRequiredGranted)
@@ -146,5 +147,18 @@ class SmartPermissionManagerTest {
         val summary = summarizeSmartPermissions(items)
         assertFalse(summary.allRequiredGranted)
         assertEquals(ManagedPermissionId.Microphone, nextGuidedPermission(items, null, emptySet(), false))
+    }
+
+    @Test
+    fun screenCaptureReflectsActiveProjectionSessionAndStaysOptional() {
+        val inactiveItems = evaluateSmartPermissions(baseSignals().copy(screenCaptureActive = false))
+        val inactiveScreen = inactiveItems.first { it.id == ManagedPermissionId.ScreenCapture }
+        assertEquals(PermissionStatus.OptionalOrSetup, inactiveScreen.status)
+        assertEquals(PermissionTier.Optional, inactiveScreen.tier)
+        assertTrue(summarizeSmartPermissions(inactiveItems).allRequiredGranted)
+
+        val activeItems = evaluateSmartPermissions(baseSignals().copy(screenCaptureActive = true))
+        val activeScreen = activeItems.first { it.id == ManagedPermissionId.ScreenCapture }
+        assertEquals(PermissionStatus.Granted, activeScreen.status)
     }
 }

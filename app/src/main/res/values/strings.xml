@@ -258,6 +258,15 @@
     <string name="spm_perm_alarms_step_2">Turn on \"Allow setting alarms and reminders\" for %1$s and return here.</string>
     <string name="spm_perm_alarms_denied">Exact alarms and reminders remain off. Enable them under Special app access → Alarms &amp; reminders → %1$s.</string>
 
+    <string name="spm_perm_screen_title">Screen capture (MediaProjection)</string>
+    <string name="spm_perm_screen_why">Optional. Lets %1$s capture and visually understand your screen during Live Screen Assistant sessions. Android always requires your explicit per-session approval.</string>
+    <string name="spm_perm_screen_status_on">Active for this screen-assistance session.</string>
+    <string name="spm_perm_screen_status_off">Per-session approval — tap Set up or Start Screen Assist when needed.</string>
+    <string name="spm_perm_screen_action">Approve Screen Capture</string>
+    <string name="spm_perm_screen_step_1">Tap Approve Screen Capture below to open Android\'s screen sharing prompt.</string>
+    <string name="spm_perm_screen_step_2">Choose entire screen or a single app window and tap Start now.</string>
+    <string name="spm_perm_screen_denied">Screen capture prompt was cancelled. Android requires confirmation per capture session and never grants it silently in the background.</string>
+
     <!-- Generic denial & device-specific Android 14/OEM guidance -->
     <string name="spm_reason_runtime_denied">Permission was denied on the prompt. Tap Retry to ask again, or enable it manually below.</string>
     <string name="spm_reason_runtime_permanent">Android blocked showing the prompt again because it was previously denied. Enable it manually in App info using the steps below.</string>

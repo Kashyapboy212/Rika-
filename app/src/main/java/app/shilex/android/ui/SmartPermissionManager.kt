@@ -18,6 +18,7 @@ import app.shilex.android.assistant.AssistantViewModel
 import app.shilex.android.calendar.PhoneCalendar
 import app.shilex.android.data.Settings as AppSettings
 import app.shilex.android.orb.FloatingOrb
+import app.shilex.android.screen.ScreenCaptureManager
 import app.shilex.android.wake.WakeEngine
 
 enum class ManagedPermissionId {
@@ -26,6 +27,7 @@ enum class ManagedPermissionId {
     Notifications,
     BackgroundService,
     BatteryOptimization,
+    ScreenCapture,
     Contacts,
     Calendar,
     DisplayOverApps,
@@ -54,6 +56,7 @@ internal data class PermissionSignals(
     val wakeWordAvailable: Boolean,
     val wakeWordEnabled: Boolean,
     val batteryUnrestricted: Boolean,
+    val screenCaptureActive: Boolean = false,
     val contactsGranted: Boolean,
     val calendarGranted: Boolean,
     val overlayAllowed: Boolean,
@@ -150,6 +153,13 @@ internal fun evaluateSmartPermissions(signals: PermissionSignals): List<ManagedP
                 id = ManagedPermissionId.BatteryOptimization,
                 tier = PermissionTier.Optional,
                 status = if (signals.batteryUnrestricted) PermissionStatus.Granted else PermissionStatus.OptionalOrSetup,
+            ),
+        )
+        add(
+            ManagedPermissionItem(
+                id = ManagedPermissionId.ScreenCapture,
+                tier = PermissionTier.Optional,
+                status = if (signals.screenCaptureActive) PermissionStatus.Granted else PermissionStatus.OptionalOrSetup,
             ),
         )
         add(
@@ -268,6 +278,7 @@ internal fun readSmartPermissionSignals(
         wakeWordAvailable = WakeEngine.available(context),
         wakeWordEnabled = prefs.wakeWord || prefs.handsFree,
         batteryUnrestricted = assistant.batteryExempt,
+        screenCaptureActive = ScreenCaptureManager.isActive,
         contactsGranted = hasRuntimePermission(context, Manifest.permission.READ_CONTACTS),
         calendarGranted = hasRuntimePermission(context, PhoneCalendar.PERMISSION),
         overlayAllowed = FloatingOrb.allowed(context),
@@ -321,6 +332,7 @@ internal fun openManagedPermissionSettings(context: Context, id: ManagedPermissi
         }
         ManagedPermissionId.Microphone,
         ManagedPermissionId.BackgroundService,
+        ManagedPermissionId.ScreenCapture,
         ManagedPermissionId.Contacts,
         ManagedPermissionId.Calendar,
         -> listOf(appInfo)

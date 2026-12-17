@@ -5,20 +5,29 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import app.shilex.android.Diag
+import app.shilex.android.agent.AgentOrchestrator
+import app.shilex.android.ai.AiModelCatalog
+import app.shilex.android.ai.AiProvider
 import app.shilex.android.assistant.VoiceService
 import app.shilex.android.assistant.VoiceSession
 import app.shilex.android.audio.MusicPause
 import app.shilex.android.control.ControlService
 import app.shilex.android.control.ControlSession
 import app.shilex.android.control.LockedUse
+import app.shilex.android.data.KeyVault
 import app.shilex.android.data.Network
 import app.shilex.android.data.UsageStats
+import app.shilex.android.screen.LiveScreenAssistant
 import app.shilex.android.wake.WakePhrase
 import app.shilex.android.data.Settings
 import app.shilex.android.learn.Habits
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 /** What a local turn is doing, for the Home screen. */
 enum class LocalPhase { Idle, Listening, Doing, Speaking }
@@ -32,6 +41,7 @@ enum class LocalPhase { Idle, Listening, Doing, Speaking }
  */
 class LocalTurn private constructor(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val settings = Settings(context)
     private val actions = LocalActions(context)
     private val steps = StepRunner(context, actions, main)
@@ -376,6 +386,11 @@ class LocalTurn private constructor(private val context: Context) {
             }
             Steps.Plan.Single -> Unit
         }
+        // Screen understanding voice commands ("Hey RIKA, screen par kya hai?", "Is page ka summary batao", etc.)
+        ScreenCommandRouter.match(texts)?.let { screenIntent ->
+            if (locked) return unlockFirst()
+            return handleScreenIntent(screenIntent)
+        }
         // Phrases learned from earlier Gemini fallbacks run locally too.
         val command = actions.pick(texts) ?: personal.alias(texts) ?: habits()?.lookup(texts)
         if (command == null) texts.firstOrNull()?.let(personal::missed)
@@ -474,20 +489,73 @@ class LocalTurn private constructor(private val context: Context) {
         if (result.reply.isEmpty()) main.postDelayed({ afterSpeech() }, SETTLE_MS) else say(result.reply)
     }
 
-    private fun handOff(text: String?) {
-        // No Gemini key saved: never start a dead cloud session or stream mic audio.
-        if (app.shilex.android.data.KeyVault(context).read(app.shilex.android.data.KeyVault.GEMINI_KEY) == null) {
-            Diag.i("local: no Gemini key configured, staying local")
-            return reply(LocalResult("Add a Gemini key in Settings for questions like that."))
+    private fun handleScreenIntent(intent: ScreenVoiceIntent) {
+        when (intent) {
+            ScreenVoiceIntent.StopScreenAssist -> {
+                LiveScreenAssistant.get(context).stop("voice command")
+                endAfterReply = true
+                reply(LocalResult("Screen understanding stopped."))
+            }
+            ScreenVoiceIntent.StartScreenAssist -> {
+                LiveScreenAssistant.get(context).start(speakIntro = false)
+                endAfterReply = true
+                reply(LocalResult("Starting screen understanding."))
+            }
+            is ScreenVoiceIntent.DescribeScreen,
+            is ScreenVoiceIntent.SummarizeScreen,
+            is ScreenVoiceIntent.ExplainScreen,
+            is ScreenVoiceIntent.AskScreen,
+            -> {
+                val provider = settings.activeProvider
+                val key = KeyVault(context).read(provider).orEmpty()
+                if (provider.requiresKey && key.isBlank()) {
+                    reply(LocalResult("Add a ${provider.shortName} API key in Settings so I can analyze the screen."))
+                    return
+                }
+                if (!Network.online(context)) {
+                    reply(LocalResult(Network.OFFLINE_REPLY))
+                    return
+                }
+                VoiceService.workingTone()
+                cancelPendingListen()
+                main.removeCallbacks(expire)
+                listener.close()
+                afterSpeech = {}
+                active = false
+                startedFromWake = false
+                _phase.value = LocalPhase.Idle
+                musicPause.release()
+                LiveScreenAssistant.get(context).analyzeNow(
+                    question = intent.promptQuestion,
+                    speakResult = true,
+                )
+                VoiceService.stop(context)
+            }
         }
-        // No internet: say so now (instead of silence while Gemini retries) and offer to turn on Wi-Fi.
+    }
+
+    private fun handOff(text: String?) {
+        val provider = settings.activeProvider
+        val model = settings.selectedModelFor(provider)
+        val providerKey = KeyVault(context).read(provider).orEmpty()
+        val hasGeminiKey = KeyVault(context).read(KeyVault.GEMINI_KEY) != null
+
+        if (provider == AiProvider.GEMINI && !hasGeminiKey) {
+            Diag.i("local: no Gemini key configured, staying local")
+            return reply(LocalResult("Add a Gemini API key in Settings for questions like that."))
+        }
+        if (provider != AiProvider.GEMINI && provider.requiresKey && providerKey.isBlank()) {
+            Diag.i("local: no ${provider.id} key configured, staying local")
+            return reply(LocalResult("Add a ${provider.shortName} API key in Settings for questions like that."))
+        }
+        // No internet: say so now (instead of silence while cloud retries) and offer to turn on Wi-Fi.
         if (!Network.online(context)) {
-            Diag.i("local: offline, Gemini not tried")
+            Diag.i("local: offline, cloud not tried")
             if (typedTurn || ControlService.instance == null) return reply(LocalResult(Network.OFFLINE_REPLY))
             wifiFor = text.orEmpty()
             return reply(LocalResult("There's no internet. Shall I turn on Wi-Fi?"))
         }
-        VoiceService.workingTone() // Gemini takes a moment: the user hears it was understood
+        VoiceService.workingTone()
         text?.let { habits()?.expect(it) }
         cancelPendingListen()
         main.removeCallbacks(expire)
@@ -495,9 +563,26 @@ class LocalTurn private constructor(private val context: Context) {
         afterSpeech = {}
         active = false
         _phase.value = LocalPhase.Idle
-        // Release without dispatching Media Play so paused videos don't briefly cut in before Gemini acquires focus.
         musicPause.release()
-        VoiceSession.get(context).start(firstText = text, fromWake = startedFromWake && !typedTurn)
+
+        val useGeminiLive = provider == AiProvider.GEMINI &&
+            AiModelCatalog.detectCapabilities(provider, settings.manualLiveModel ?: Settings.DEFAULT_MODEL).voiceInteraction &&
+            !typedTurn
+
+        if (useGeminiLive) {
+            VoiceSession.get(context).start(firstText = text, fromWake = startedFromWake && !typedTurn)
+        } else {
+            val query = text?.trim().orEmpty()
+            if (query.isEmpty()) {
+                VoiceSession.get(context).start(firstText = null, fromWake = startedFromWake && !typedTurn)
+                return
+            }
+            scope.launch {
+                val replyText = AgentOrchestrator.get(context).runQuickChatTurn(query)
+                ActivityLog.add(ActivityLog.Entry(query, replyText, local = false))
+                speak(replyText)
+            }
+        }
     }
 
     private fun habits(): Habits? = if (settings.learning) Habits.get(context) else null

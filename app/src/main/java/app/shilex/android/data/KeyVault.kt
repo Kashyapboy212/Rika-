@@ -67,13 +67,31 @@ class KeyVault(context: Context) {
         return generator.generateKey()
     }
 
+    fun read(provider: app.shilex.android.ai.AiProvider): String? = read(slotFor(provider))
+
+    fun write(provider: app.shilex.android.ai.AiProvider, value: String) = write(slotFor(provider), value.trim())
+
+    fun remove(provider: app.shilex.android.ai.AiProvider) = remove(slotFor(provider))
+
+    fun has(provider: app.shilex.android.ai.AiProvider): Boolean = !read(provider).isNullOrBlank()
+
     companion object {
         const val GEMINI_KEY = "gemini_api_key"
+        const val OPENAI_KEY = "openai_api_key"
+        const val CLAUDE_KEY = "claude_api_key"
+        const val CUSTOM_KEY = "custom_api_key"
         const val CLOUD_TTS_KEY = "cloud_tts_api_key"
         private const val KEYSTORE = "AndroidKeyStore"
         private const val ALIAS = "shilex_vault"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val IV_BYTES = 12
         private const val TAG_BITS = 128
+
+        fun slotFor(provider: app.shilex.android.ai.AiProvider): String = when (provider) {
+            app.shilex.android.ai.AiProvider.GEMINI -> GEMINI_KEY
+            app.shilex.android.ai.AiProvider.OPENAI -> OPENAI_KEY
+            app.shilex.android.ai.AiProvider.CLAUDE -> CLAUDE_KEY
+            app.shilex.android.ai.AiProvider.CUSTOM -> CUSTOM_KEY
+        }
     }
 }

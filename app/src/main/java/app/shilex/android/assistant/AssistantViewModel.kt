@@ -3,29 +3,74 @@ package app.shilex.android.assistant
 import android.app.Application
 import android.os.PowerManager
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import app.shilex.android.Diag
+import app.shilex.android.agent.AgentActionType
+import app.shilex.android.agent.AgentExecutionState
+import app.shilex.android.agent.AgentOrchestrator
+import app.shilex.android.ai.AiModelCatalog
+import app.shilex.android.ai.AiModelInfo
+import app.shilex.android.ai.AiProvider
+import app.shilex.android.ai.AiProviderClient
+import app.shilex.android.ai.KeyValidator
 import app.shilex.android.audio.RikaVoice
 import app.shilex.android.audio.VoiceConfig
 import app.shilex.android.audio.VoiceVolume
+import app.shilex.android.control.ControlService
 import app.shilex.android.data.KeyVault
+import app.shilex.android.data.LiveModels
 import app.shilex.android.data.Settings
+import app.shilex.android.data.testGeminiConnection
 import app.shilex.android.learn.Habits
 import app.shilex.android.local.ActivityLog
 import app.shilex.android.local.LocalCommand
 import app.shilex.android.local.LocalPhase
 import app.shilex.android.local.LocalTurn
+import app.shilex.android.screen.CaptureState
+import app.shilex.android.screen.LiveScreenAssistant
+import app.shilex.android.screen.ScreenAssistantState
+import app.shilex.android.screen.ScreenCaptureManager
 import app.shilex.android.task.Task
 import app.shilex.android.task.TaskTracker
+import app.shilex.android.tools.InstalledApp
 import app.shilex.android.wake.VoiceProfile
 import app.shilex.android.wake.VoiceSetup
 import app.shilex.android.wake.WakeWordModel
 import app.shilex.android.wake.WakeEngine
 import app.shilex.android.data.UsageStats
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
+
+sealed interface AiConnectionStatus {
+    data object Untested : AiConnectionStatus
+    data object Testing : AiConnectionStatus
+    data class Connected(val summary: String) : AiConnectionStatus
+    data class Error(val message: String) : AiConnectionStatus
+}
+
+data class ProviderUiState(
+    val provider: AiProvider,
+    val selectedModel: String,
+    val models: List<AiModelInfo>,
+    val hasKey: Boolean,
+    val maskedKey: String,
+    val customUrl: String,
+    val status: AiConnectionStatus = AiConnectionStatus.Untested,
+) {
+    val selectedCapabilities: app.shilex.android.ai.ModelCapabilities
+        get() = models.firstOrNull { it.id == selectedModel }?.capabilities
+            ?: AiModelCatalog.detectCapabilities(provider, selectedModel)
+}
 
 /** The screen's handle on the voice session, which outlives the screen. */
 class AssistantViewModel(app: Application) : AndroidViewModel(app) {
@@ -54,6 +99,39 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     val cloudTtsStatus: StateFlow<String?> = _cloudTtsStatus.asStateFlow()
 
     private val _wakeWord = MutableStateFlow(settings.wakeWord || settings.handsFree)
+    private val screenAssist = LiveScreenAssistant.get(app)
+    private val agent = AgentOrchestrator.get(app)
+    private val testHttp = OkHttpClient.Builder().connectTimeout(12, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build()
+    private val providerClient = AiProviderClient(testHttp)
+
+    val screenAssistant: StateFlow<ScreenAssistantState> = screenAssist.state
+    val captureState: StateFlow<CaptureState> = ScreenCaptureManager.state
+    val agentState: StateFlow<AgentExecutionState> = agent.state
+    val backgroundServiceRunning: StateFlow<Boolean> = VoiceService.serviceRunning
+
+    private val _aiConnection = MutableStateFlow<AiConnectionStatus>(AiConnectionStatus.Untested)
+    val aiConnection: StateFlow<AiConnectionStatus> = _aiConnection.asStateFlow()
+
+    private val _liveModelChoice = MutableStateFlow(settings.manualLiveModel.orEmpty())
+    val liveModelChoice: StateFlow<String> = _liveModelChoice.asStateFlow()
+
+    private val _visionModelChoice = MutableStateFlow(settings.manualVisionModel.orEmpty())
+    val visionModelChoice: StateFlow<String> = _visionModelChoice.asStateFlow()
+
+    private val _effectiveLiveModel = MutableStateFlow(settings.model)
+    val effectiveLiveModel: StateFlow<String> = _effectiveLiveModel.asStateFlow()
+
+    private val _effectiveVisionModel = MutableStateFlow(settings.visionModel)
+    val effectiveVisionModel: StateFlow<String> = _effectiveVisionModel.asStateFlow()
+
+    private val _activeProvider = MutableStateFlow(settings.activeProvider)
+    val activeProvider: StateFlow<AiProvider> = _activeProvider.asStateFlow()
+
+    private val _continuousIntervalMs = MutableStateFlow(settings.continuousScreenIntervalMs)
+    val continuousIntervalMs: StateFlow<Long> = _continuousIntervalMs.asStateFlow()
+
+    private val _providerStates = MutableStateFlow(buildProviderMap())
+    val providerStates: StateFlow<Map<AiProvider, ProviderUiState>> = _providerStates.asStateFlow()
 
     /** The wake-word setting, live (Settings screen or the notification's Turn off). */
     val wakeWord: StateFlow<Boolean> = _wakeWord.asStateFlow()
@@ -61,6 +139,13 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
     private val watcher = settings.watch {
         _wakeWord.value = settings.wakeWord || settings.handsFree
         _voiceConfig.value = settings.voiceConfig()
+        _liveModelChoice.value = settings.manualLiveModel.orEmpty()
+        _visionModelChoice.value = settings.manualVisionModel.orEmpty()
+        _effectiveLiveModel.value = settings.model
+        _effectiveVisionModel.value = settings.visionModel
+        _activeProvider.value = settings.activeProvider
+        _continuousIntervalMs.value = settings.continuousScreenIntervalMs
+        refreshProviderMapPreservingStatus()
     }
 
     override fun onCleared() {
@@ -216,12 +301,229 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
         get() = getApplication<Application>().getSystemService(PowerManager::class.java)
             .isIgnoringBatteryOptimizations(getApplication<Application>().packageName)
 
-    suspend fun saveKey(key: String): String? = session.saveKey(key)
+    suspend fun saveKey(key: String): String? = session.saveKey(key).also { problem ->
+        if (problem == null) {
+            _effectiveLiveModel.value = settings.model
+            _effectiveVisionModel.value = settings.visionModel
+            _aiConnection.value = AiConnectionStatus.Connected("Verified (${availableLiveModels().size} voice, ${availableVisionModels().size} vision models)")
+        } else {
+            _aiConnection.value = AiConnectionStatus.Error(problem)
+        }
+    }
 
-    fun forgetKey() = session.forgetKey()
+    fun forgetKey() {
+        _aiConnection.value = AiConnectionStatus.Untested
+        session.forgetKey()
+    }
 
-    /** The mic button: Gemini with a key; without one, a phone-only command turn. */
+    fun availableLiveModels(): List<String> =
+        (LiveModels.liveModelsList() + listOf(Settings.DEFAULT_MODEL)).distinct()
+
+    fun availableVisionModels(): List<String> =
+        (LiveModels.visionModelsList() + listOf(Settings.DEFAULT_VISION_MODEL, "gemini-2.0-flash")).distinct()
+
+    fun setLiveModel(modelOrAuto: String) {
+        settings.model = modelOrAuto
+        _liveModelChoice.value = settings.manualLiveModel.orEmpty()
+        _effectiveLiveModel.value = settings.model
+    }
+
+    fun setVisionModel(modelOrAuto: String) {
+        settings.visionModel = modelOrAuto
+        _visionModelChoice.value = settings.manualVisionModel.orEmpty()
+        _effectiveVisionModel.value = settings.visionModel
+    }
+
+    fun testAiConnection() {
+        val key = vault.read(KeyVault.GEMINI_KEY).orEmpty()
+        if (key.isBlank()) {
+            _aiConnection.value = AiConnectionStatus.Error("No Gemini API key saved. Add your key first.")
+            return
+        }
+        viewModelScope.launch {
+            _aiConnection.value = AiConnectionStatus.Testing
+            val report = testGeminiConnection(testHttp, key)
+            _effectiveLiveModel.value = settings.model
+            _effectiveVisionModel.value = settings.visionModel
+            _aiConnection.value = if (report.connected) {
+                AiConnectionStatus.Connected(report.message)
+            } else {
+                AiConnectionStatus.Error(report.message)
+            }
+        }
+    }
+
+    private fun buildProviderMap(previous: Map<AiProvider, ProviderUiState> = emptyMap()): Map<AiProvider, ProviderUiState> =
+        AiProvider.entries.associateWith { provider ->
+            val rawKey = vault.read(provider).orEmpty()
+            val selected = settings.selectedModelFor(provider)
+            val discoveredIds = settings.discoveredModelsFor(provider)
+            val curated = AiModelCatalog.curatedModels(provider)
+            val discoveredInfos = discoveredIds.map { id ->
+                curated.firstOrNull { it.id == id } ?: AiModelCatalog.modelInfo(provider, id)
+            }
+            val models = (discoveredInfos + curated).distinctBy { it.id }.let { list ->
+                if (list.any { it.id == selected }) list
+                else list + AiModelCatalog.modelInfo(provider, selected)
+            }
+            ProviderUiState(
+                provider = provider,
+                selectedModel = selected,
+                models = models,
+                hasKey = rawKey.isNotBlank(),
+                maskedKey = KeyValidator.mask(rawKey),
+                customUrl = settings.customApiBaseUrl,
+                status = previous[provider]?.status ?: AiConnectionStatus.Untested,
+            )
+        }
+
+    private fun refreshProviderMapPreservingStatus() {
+        _providerStates.update { current -> buildProviderMap(current) }
+    }
+
+    fun setActiveProvider(provider: AiProvider) {
+        settings.activeProvider = provider
+        _activeProvider.value = provider
+        refreshProviderMapPreservingStatus()
+    }
+
+    fun selectProviderModel(provider: AiProvider, modelId: String) {
+        settings.setSelectedModelFor(provider, modelId.trim())
+        if (provider == AiProvider.GEMINI) {
+            _visionModelChoice.value = settings.manualVisionModel.orEmpty()
+            _effectiveVisionModel.value = settings.visionModel
+        }
+        refreshProviderMapPreservingStatus()
+    }
+
+    fun setCustomApiBaseUrl(url: String): String? {
+        val check = KeyValidator.validateBaseUrl(url)
+        if (!check.valid) return check.message
+        settings.customApiBaseUrl = url.trim().trimEnd('/')
+        refreshProviderMapPreservingStatus()
+        return null
+    }
+
+    fun saveProviderKey(provider: AiProvider, rawKey: String, customUrl: String = settings.customApiBaseUrl): String? {
+        val trimmed = rawKey.trim()
+        val formatCheck = KeyValidator.validateApiKey(provider, trimmed)
+        if (!formatCheck.valid) return formatCheck.message
+        if (provider == AiProvider.CUSTOM) {
+            val urlCheck = KeyValidator.validateBaseUrl(customUrl)
+            if (!urlCheck.valid) return urlCheck.message
+            settings.customApiBaseUrl = customUrl.trim().trimEnd('/')
+        }
+        if (provider == AiProvider.GEMINI) {
+            // Sync with VoiceSession (Gemini Live + key check)
+            vault.write(KeyVault.GEMINI_KEY, trimmed)
+            viewModelScope.launch { session.saveKey(trimmed) }
+        } else {
+            if (trimmed.isEmpty()) vault.remove(provider) else vault.write(provider, trimmed)
+        }
+        refreshProviderMapPreservingStatus()
+        testProviderConnection(provider, trimmed, customUrl)
+        return null
+    }
+
+    fun removeProviderKey(provider: AiProvider) {
+        if (provider == AiProvider.GEMINI) {
+            forgetKey()
+        } else {
+            vault.remove(provider)
+        }
+        _providerStates.update { current ->
+            val prev = current[provider] ?: return@update current
+            current + (provider to prev.copy(hasKey = false, maskedKey = "Not configured", status = AiConnectionStatus.Untested))
+        }
+    }
+
+    fun testProviderConnection(
+        provider: AiProvider,
+        pendingKey: String = "",
+        pendingCustomUrl: String = settings.customApiBaseUrl,
+    ) {
+        val keyToTest = pendingKey.trim().ifEmpty { vault.read(provider).orEmpty() }
+        val urlToTest = if (provider == AiProvider.CUSTOM) pendingCustomUrl.trim() else provider.defaultBaseUrl
+        viewModelScope.launch {
+            _providerStates.update { map ->
+                val cur = map[provider] ?: return@update map
+                map + (provider to cur.copy(status = AiConnectionStatus.Testing))
+            }
+            val result = providerClient.testConnection(
+                provider = provider,
+                apiKey = keyToTest,
+                customBaseUrl = urlToTest,
+                testModelId = settings.selectedModelFor(provider),
+            )
+            if (result.connected && result.discoveredModels.isNotEmpty()) {
+                settings.saveDiscoveredModelsFor(provider, result.discoveredModels.map { it.id })
+            }
+            refreshProviderMapPreservingStatus()
+            _providerStates.update { map ->
+                val cur = map[provider] ?: return@update map
+                map + (
+                    provider to cur.copy(
+                        status = if (result.connected) {
+                            AiConnectionStatus.Connected(result.message)
+                        } else {
+                            AiConnectionStatus.Error(result.message)
+                        },
+                    )
+                )
+            }
+            if (provider == AiProvider.GEMINI) {
+                _aiConnection.value = if (result.connected) {
+                    AiConnectionStatus.Connected(result.message)
+                } else {
+                    AiConnectionStatus.Error(result.message)
+                }
+            }
+        }
+    }
+
+    fun startScreenAssistant(speakIntro: Boolean = false) = screenAssist.start(speakIntro)
+    fun pauseScreenAssistant() = screenAssist.pause()
+    fun resumeScreenAssistant() = screenAssist.resume()
+    fun stopScreenAssistant() = screenAssist.stop("user stopped")
+    fun analyzeCurrentScreen(question: String = "", speakResult: Boolean = false) =
+        screenAssist.analyzeNow(question = question, speakResult = speakResult)
+    fun performSuggestedScreenStep() = screenAssist.performSuggestedStep()
+    fun setScreenWatchChanges(enabled: Boolean) = screenAssist.setWatchChanges(enabled)
+
+    fun setContinuousScreenIntervalMs(ms: Long) {
+        settings.continuousScreenIntervalMs = ms
+        _continuousIntervalMs.value = settings.continuousScreenIntervalMs
+    }
+
+    fun executeAgentTask(goal: String) = agent.executeGoal(goal, speakAnswer = true)
+    fun approveAgentAction(allow: Boolean) = agent.confirmPending(allow)
+    fun performDirectPhoneControl(action: AgentActionType, target: String = "", text: String = "") =
+        agent.performDirectAction(action, target, text)
+    fun refreshForegroundApp() = agent.refreshForegroundAppInfo()
+    suspend fun loadInstalledApps(): List<InstalledApp> = withContext(Dispatchers.IO) { agent.listInstalledApps() }
+
+    fun startBackgroundService() = VoiceService.userStart(getApplication())
+    fun stopBackgroundService() = VoiceService.userStop(getApplication())
+
+    /** Emergency Stop: halts active voice sessions, agent workflow, Accessibility automation, and Screen Assistant immediately. */
+    fun stopAllTasks(reason: String = "Emergency Stop activated") {
+        Diag.i("agent: emergency stop ($reason)")
+        ControlService.instance?.overlay?.apply {
+            stopped = true
+            cancelPending()
+            hideAll()
+        }
+        agent.stopAll(reason)
+        screenAssist.stop(reason)
+        local.stop(reason)
+        session.stop(reason)
+        TaskTracker.stop(reason)
+    }
+
+    /** The mic button: uses local/configured active provider unless Gemini Live session should open. */
     fun start() {
+        val useLocalOrMultiProvider = settings.activeProvider != AiProvider.GEMINI || !state.value.hasKey
+        if (useLocalOrMultiProvider && local.start()) return
         if (!state.value.hasKey && local.start()) return
         session.start()
     }

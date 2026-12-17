@@ -23,6 +23,7 @@
     <!-- The floating orb over other apps; off until the user turns it on in Settings. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <!-- Keeps audio playback callbacks running briefly while RIKA finishes speaking with the screen locked. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
@@ -110,6 +111,13 @@
             android:turnScreenOn="true"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <activity
+            android:name=".screen.ScreenProjectionConsentActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <service
             android:name=".control.ControlService"
             android:exported="false"
@@ -135,7 +143,7 @@
         <service
             android:name=".assistant.VoiceService"
             android:exported="false"
-            android:foregroundServiceType="microphone" />
+            android:foregroundServiceType="microphone|mediaProjection" />
         <receiver
             android:name=".reminders.Reminders$ReminderReceiver"
             android:exported="false" />

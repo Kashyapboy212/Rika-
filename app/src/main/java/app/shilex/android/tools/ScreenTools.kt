@@ -9,23 +9,42 @@ import app.shilex.android.control.ControlService
 import app.shilex.android.control.ScreenText
 import app.shilex.android.control.SightAim
 import app.shilex.android.data.KeyVault
+import app.shilex.android.data.Settings
+import app.shilex.android.screen.ScreenAnalysis
+import app.shilex.android.screen.ScreenCaptureManager
+import app.shilex.android.screen.ScreenDiff
+import app.shilex.android.screen.ScreenFingerprint
+import app.shilex.android.screen.ScreenVision
+import app.shilex.android.screen.VisionOutcome
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 /**
- * Phone control through Accessibility, same tool names as desktop. The model reads the
- * screen, then taps / types / scrolls by element number. Risky taps wait for the user's
- * Allow on JARVIS's own card; money, password and settings apps are never touched.
+ * Phone control and visual screen understanding through Accessibility + MediaProjection Vision.
+ * The model reads or analyzes the screen before acting, executes one verified step at a time,
+ * and stops cleanly if an unexpected screen appears or user confirmation is needed.
  */
 object ScreenTools {
-    fun all(): List<PhoneTool> = listOf(UiRead, UiClick, UiTapSeen, UiType, UiScroll, UiKey, HandToUser)
+    @Volatile private var lastFingerprint: ScreenFingerprint? = null
+    @Volatile private var lastAnalysis: ScreenAnalysis? = null
+
+    fun all(): List<PhoneTool> = listOf(
+        UiRead, ScreenAnalyze, ScreenAsk, UiClick, UiTapSeen, UiType, UiScroll, UiKey, HandToUser,
+    )
+
+    fun resetSessionState() {
+        lastFingerprint = null
+        lastAnalysis = null
+    }
+
+    fun latestAnalysis(): ScreenAnalysis? = lastAnalysis
 
     /** The control service, or the tool result explaining why it can't be used. */
     private fun control(): Pair<ControlService?, JSONObject?> {
         val service = ControlService.instance
             ?: return null to Results.failed(
                 "control_off",
-                "Phone control is off. Tell the user to turn it on: open ${Branding.ASSISTANT_NAME} and tap Phone control.",
+                "Phone control is off. Tell the user to turn it on: open ${Branding.ASSISTANT_NAME} and enable Accessibility.",
             )
         if (service.overlay.stopped) {
             return null to Results.failed("stopped_by_user", "The user pressed Stop. Don't control the phone until they ask again.")
@@ -33,13 +52,14 @@ object ScreenTools {
         return service to null
     }
 
-    /** Reads the screen after an action, so the model sees the result without another call. */
-    private suspend fun afterAction(service: ControlService, did: String): JSONObject {
+    /** Reads the screen after an action, so the model sees and verifies the result immediately. */
+    private suspend fun afterAction(service: ControlService, did: String, expected: String = ""): JSONObject {
         service.overlay.showActive()
         delay(SETTLE_MS)
         val snap = service.snapshot() ?: return Results.done("$did The screen couldn't be read.")
         if (snap.blocked) return Results.done("$did Now in ${snap.appLabel}, which ${Branding.ASSISTANT_NAME} doesn't read.")
-        return Results.done("$did Screen now:\n" + ScreenText.describe(snap.appLabel, snap.elements, snap.more))
+        val verification = if (expected.isNotBlank()) " Verify whether \"$expected\" succeeded from the updated screen below." else ""
+        return Results.done("$did$verification Screen now:\n" + ScreenText.describe(snap.appLabel, snap.elements, snap.more))
     }
 
     private fun blocked(app: String) = Results.failed(
@@ -77,6 +97,93 @@ object ScreenTools {
         }
     }
 
+    private object ScreenAnalyze : PhoneTool {
+        override val name = "screen_analyze"
+
+        override fun declaration() = Schema.function(
+            name,
+            "Captures the current screen and uses AI Vision to understand the app, layout, icons, buttons, " +
+                "what changed since the last screen, and what the user or assistant should do next.",
+            Schema.string("goal", "Optional task goal or what to verify on this screen."),
+        )
+
+        override suspend fun run(args: JSONObject, host: ToolHost): JSONObject =
+            runVisionAnalysis(host, question = "", goal = args.text("goal"))
+    }
+
+    private object ScreenAsk : PhoneTool {
+        override val name = "screen_ask"
+
+        override fun declaration() = Schema.function(
+            name,
+            "Captures the visible phone screen and answers a user's question about what is shown, " +
+                "which button to tap, or what changed.",
+            Schema.string("question", "The user's question about the current screen.", required = true),
+        )
+
+        override suspend fun run(args: JSONObject, host: ToolHost): JSONObject {
+            val question = args.text("question").ifEmpty { "What is on my screen and what should I do?" }
+            return runVisionAnalysis(host, question = question, goal = "")
+        }
+    }
+
+    private suspend fun runVisionAnalysis(host: ToolHost, question: String, goal: String): JSONObject {
+        val service = ControlService.instance
+        if (service?.overlay?.stopped == true) {
+            return Results.failed("stopped_by_user", "The user pressed Stop. Don't read or control the phone until they ask again.")
+        }
+        val fgPkg = service?.foregroundPackage().orEmpty()
+        if (fgPkg.isNotEmpty() && ControlRules.blocked(fgPkg)) return blocked(fgPkg)
+
+        val settings = Settings(host.context)
+        val provider = settings.activeProvider
+        val model = settings.selectedModelFor(provider)
+        val key = KeyVault(host.context).read(provider).orEmpty()
+        if (provider.requiresKey && key.isBlank()) {
+            return Results.failed("no_key", "Understanding the screen visually requires a ${provider.shortName} API key in Settings.")
+        }
+
+        var frame = ScreenCaptureManager.captureBitmap(host.context, allowAccessibilityFallback = true)
+        if (frame == null) {
+            // Request user-approved MediaProjection consent dialog if not already capturing.
+            val granted = ScreenCaptureManager.ensureSession(host.context)
+            if (granted) {
+                delay(250)
+                frame = ScreenCaptureManager.captureBitmap(host.context, allowAccessibilityFallback = true)
+            }
+        }
+        when (frame) {
+            is ScreenCaptureManager.CaptureFrame.Blocked -> return blocked(frame.packageName)
+            is ScreenCaptureManager.CaptureFrame.Captured -> {
+                val bitmap = frame.bitmap
+                return try {
+                    val fp = ScreenDiff.fingerprint(bitmap)
+                    val diffRatio = ScreenDiff.differenceRatio(lastFingerprint, fp)
+                    val a11ySnap = service?.snapshot()?.takeUnless { it.blocked }
+                    val a11yContext = a11ySnap?.let { ScreenText.describe(it.appLabel, it.elements, it.more) }.orEmpty()
+                    val vision = ScreenVision(host.http, key, model, provider, settings.customApiBaseUrl)
+                    when (val outcome = vision.analyze(bitmap, question, goal, a11yContext, lastAnalysis, diffRatio)) {
+                        is VisionOutcome.Success -> {
+                            lastFingerprint = fp
+                            lastAnalysis = outcome.analysis
+                            Results.done(outcome.analysis.formatForAgent())
+                        }
+                        is VisionOutcome.Failed -> Results.failed(outcome.code, outcome.message)
+                    }
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+            null -> {
+                val a11ySnap = service?.snapshot()
+                if (a11ySnap != null && !a11ySnap.blocked) {
+                    return Results.done("Visual capture was unavailable, so here is the accessibility screen tree:\n" + ScreenText.describe(a11ySnap.appLabel, a11ySnap.elements, a11ySnap.more))
+                }
+                return Results.failed("no_sight", "Screen capture isn't active or was cancelled. Ask the user to approve screen capture or turn on Accessibility.")
+            }
+        }
+    }
+
     private object UiClick : PhoneTool {
         override val name = "ui_click"
 
@@ -93,7 +200,7 @@ object ScreenTools {
             service ?: return problem!!
             val node = target(service, args) ?: return Results.failed(
                 "not_found",
-                "No such element on screen now. Call ui_read and use a number from it.",
+                "No such element on screen now. Call ui_read or screen_analyze first and use an exact element number.",
             )
             node.second?.let { return it }
             val target = node.first!!
@@ -109,7 +216,7 @@ object ScreenTools {
                     ?: return Results.failed("cancelled", "The user didn't allow it. Don't try again unless they ask.")
             }
             if (!service.click(target, approval)) return Results.failed("tap_failed", "The tap didn't go through.")
-            return afterAction(service, "Tapped \"${ScreenText.shorten(label)}\".")
+            return afterAction(service, "Tapped \"${ScreenText.shorten(label)}\".", expected = label)
         }
 
         /** (node, null) when found, (null, question) when several labels match, null when none. */
@@ -150,14 +257,13 @@ object ScreenTools {
                 ?: return Results.failed("no_field", "No text field selected. Call ui_read and give the field's number.")
             if (ControlRules.blocked(field.packageName?.toString().orEmpty())) return blocked("this app")
             if (!service.type(field, args.text("text"))) return Results.failed("type_failed", "Typing didn't work in that field.")
-            return afterAction(service, "Typed it.")
+            return afterAction(service, "Typed it.", expected = "Text entered")
         }
     }
 
     /**
      * Click-by-sight: for buttons ui_read can't name (games, image-only buttons, canvases).
-     * The tap's risk is the worst of what the model asked for, what Gemini saw there and the
-     * control Android reports at that point, so a mislabelled Send still asks for Allow.
+     * Uses MediaProjection or Accessibility screenshot and the configured Vision model.
      */
     private object UiTapSeen : PhoneTool {
         override val name = "ui_tap_seen"
@@ -165,7 +271,7 @@ object ScreenTools {
         override fun declaration() = Schema.function(
             name,
             "Taps something by looking at the screen. Only when ui_read doesn't list it (image buttons, " +
-                "games). Sends a screenshot to Gemini. Send, call, delete and similar taps show Allow first; pay is refused.",
+                "games). Uses your configured AI Vision model. Send, call, delete and similar taps show Allow first; pay is refused.",
             Schema.string("target", "What to tap, as seen: e.g. \"the red play button in the middle\".", required = true),
         )
 
@@ -176,16 +282,30 @@ object ScreenTools {
             val pkg = service.foregroundPackage()
             if (pkg == host.context.packageName) return Results.failed("own_screen", "That's ${Branding.ASSISTANT_NAME} itself.")
             if (ControlRules.blocked(pkg)) return blocked("this app")
-            val key = KeyVault(host.context).read(KeyVault.GEMINI_KEY)
-                ?: return Results.failed("no_key", "Looking at the screen needs the Gemini key.")
-            val shot = service.screenshot() ?: return Results.failed(
-                "no_sight",
-                "This screen can't be looked at (protected, or Android older than 11). The user taps this part.",
-            )
-            val seen = when (val found = SightAim(host.http, key).locate(shot, target)) {
-                is SightAim.Outcome.Found -> found
-                SightAim.Outcome.NotFound -> return Results.failed("not_seen", "Couldn't see \"$target\" on screen. Say what you see instead.")
-                is SightAim.Outcome.Failed -> return Results.failed("sight_failed", found.message)
+            val settings = Settings(host.context)
+            val provider = settings.activeProvider
+            val key = KeyVault(host.context).read(provider).orEmpty()
+            if (provider.requiresKey && key.isBlank()) {
+                return Results.failed("no_key", "Looking at the screen needs a ${provider.shortName} API key in Settings.")
+            }
+            val frame = ScreenCaptureManager.captureBitmap(host.context, allowAccessibilityFallback = true)
+            val shot = when (frame) {
+                is ScreenCaptureManager.CaptureFrame.Blocked -> return blocked(frame.packageName)
+                is ScreenCaptureManager.CaptureFrame.Captured -> frame.bitmap
+                null -> return Results.failed(
+                    "no_sight",
+                    "This screen can't be looked at (protected, or Android older than 11 without screen capture active). The user taps this part.",
+                )
+            }
+            val visionModel = settings.selectedModelFor(provider)
+            val seen = try {
+                when (val found = SightAim(host.http, key, visionModel, provider, settings.customApiBaseUrl).locate(shot, target)) {
+                    is SightAim.Outcome.Found -> found
+                    SightAim.Outcome.NotFound -> return Results.failed("not_seen", "Couldn't see \"$target\" on screen. Say what you see instead.")
+                    is SightAim.Outcome.Failed -> return Results.failed("sight_failed", found.message)
+                }
+            } finally {
+                shot.recycle()
             }
             val node = service.nodeAt(seen.x, seen.y)
             val there = node?.packageName?.toString().orEmpty()
@@ -207,14 +327,13 @@ object ScreenTools {
                     ?: return Results.failed("cancelled", "The user didn't allow it. Don't try again unless they ask.")
             }
             if (!service.tapAt(seen.x, seen.y, seenLabel, approval)) return Results.failed("tap_failed", "The tap didn't go through.")
-            return afterAction(service, "Tapped \"$name\" (by sight).")
+            return afterAction(service, "Tapped \"$name\" (by sight).", expected = name)
         }
     }
 
     /**
-     * Secure-screen handover: the steps JARVIS must not do (paying, a PIN, a password, an OTP,
-     * a banking or UPI app) go to the user with a "Your turn" card; after Done, JARVIS reads
-     * the screen again and carries on with the rest of the task.
+     * Secure-screen handover: steps RIKA must not do (paying, a PIN, password, OTP, banking/UPI)
+     * go to the user with a "Your turn" card; after Done, RIKA reads the screen again and continues.
      */
     private object HandToUser : PhoneTool {
         override val name = "hand_to_user"

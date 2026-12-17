@@ -17,6 +17,7 @@ internal fun permissionTitle(id: ManagedPermissionId): String = stringResource(
         ManagedPermissionId.Notifications -> R.string.spm_perm_notifications_title
         ManagedPermissionId.BackgroundService -> R.string.spm_perm_background_title
         ManagedPermissionId.BatteryOptimization -> R.string.spm_perm_battery_title
+        ManagedPermissionId.ScreenCapture -> R.string.spm_perm_screen_title
         ManagedPermissionId.Contacts -> R.string.spm_perm_contacts_title
         ManagedPermissionId.Calendar -> R.string.spm_perm_calendar_title
         ManagedPermissionId.DisplayOverApps -> R.string.spm_perm_overlay_title
@@ -50,6 +51,9 @@ internal fun permissionStatusLine(item: ManagedPermissionItem): String = when (i
     ManagedPermissionId.BatteryOptimization -> stringResource(
         if (item.status == PermissionStatus.Granted) R.string.spm_perm_battery_status_on else R.string.spm_perm_battery_status_off,
     )
+    ManagedPermissionId.ScreenCapture -> stringResource(
+        if (item.status == PermissionStatus.Granted) R.string.spm_perm_screen_status_on else R.string.spm_perm_screen_status_off,
+    )
     ManagedPermissionId.Contacts -> stringResource(
         if (item.status == PermissionStatus.Granted) R.string.spm_perm_contacts_status_on else R.string.spm_perm_contacts_status_off,
     )
@@ -73,6 +77,7 @@ internal fun permissionReason(id: ManagedPermissionId): String = when (id) {
     ManagedPermissionId.Notifications -> stringResource(R.string.spm_perm_notifications_why, Branding.ASSISTANT_NAME)
     ManagedPermissionId.BackgroundService -> stringResource(R.string.spm_perm_background_why, Branding.ASSISTANT_NAME)
     ManagedPermissionId.BatteryOptimization -> stringResource(R.string.spm_perm_battery_why, Branding.ASSISTANT_NAME)
+    ManagedPermissionId.ScreenCapture -> stringResource(R.string.spm_perm_screen_why, Branding.ASSISTANT_NAME)
     ManagedPermissionId.Contacts -> stringResource(R.string.spm_perm_contacts_why, Branding.ASSISTANT_NAME)
     ManagedPermissionId.Calendar -> stringResource(R.string.spm_perm_calendar_why, Branding.ASSISTANT_NAME)
     ManagedPermissionId.DisplayOverApps -> stringResource(R.string.spm_perm_overlay_why, Branding.ASSISTANT_NAME)
@@ -91,6 +96,7 @@ internal fun permissionActionLabel(item: ManagedPermissionItem): String = string
             else -> R.string.spm_perm_background_action_settings
         }
         ManagedPermissionId.BatteryOptimization -> R.string.spm_perm_battery_action
+        ManagedPermissionId.ScreenCapture -> R.string.spm_perm_screen_action
         ManagedPermissionId.Contacts -> R.string.spm_perm_contacts_action
         ManagedPermissionId.Calendar -> R.string.spm_perm_calendar_action
         ManagedPermissionId.DisplayOverApps -> R.string.spm_perm_overlay_action
@@ -144,6 +150,10 @@ internal fun permissionSteps(item: ManagedPermissionItem, manualMode: Boolean): 
         stringResource(R.string.spm_perm_battery_step_1, Branding.ASSISTANT_NAME),
         stringResource(R.string.spm_perm_battery_step_2, Branding.ASSISTANT_NAME),
         stringResource(R.string.spm_perm_battery_step_3, Branding.ASSISTANT_NAME),
+    )
+    ManagedPermissionId.ScreenCapture -> listOf(
+        stringResource(R.string.spm_perm_screen_step_1),
+        stringResource(R.string.spm_perm_screen_step_2),
     )
     ManagedPermissionId.Contacts -> if (manualMode) {
         listOf(
@@ -204,6 +214,7 @@ internal fun denialExplanation(id: ManagedPermissionId, reason: DenialReason): S
         ManagedPermissionId.Accessibility -> stringResource(R.string.spm_perm_accessibility_denied)
         ManagedPermissionId.BackgroundService -> stringResource(R.string.spm_perm_background_denied, Branding.ASSISTANT_NAME)
         ManagedPermissionId.BatteryOptimization -> stringResource(R.string.spm_perm_battery_denied)
+        ManagedPermissionId.ScreenCapture -> stringResource(R.string.spm_perm_screen_denied)
         ManagedPermissionId.DisplayOverApps -> stringResource(R.string.spm_perm_overlay_denied, Branding.ASSISTANT_NAME)
         ManagedPermissionId.ExactAlarms -> stringResource(R.string.spm_perm_alarms_denied, Branding.ASSISTANT_NAME)
         else -> stringResource(R.string.spm_reason_settings_unchanged)
